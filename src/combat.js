@@ -1,3 +1,4 @@
+import { worldLimit } from './bounds.js';
 import { detects, report, approach } from './watch.js';
 import { sweptCover, knockback } from './combatContact.js';
 import { scars } from './scars.js';
@@ -63,7 +64,7 @@ function route(start, target, ground) {
     const x = start.x + i * step,
       z = start.z + j * step;
     const y = ground(x, z);
-    if (y == null || Math.max(Math.abs(x), Math.abs(z)) > 116) return;
+    if (y == null || Math.max(Math.abs(x), Math.abs(z)) > worldLimit - 1) return;
     if (prev) {
       for (const f of [0.25, 0.5, 0.75])
         if (ground(prev.x + (x - prev.x) * f, prev.z + (z - prev.z) * f) == null) return;
@@ -744,7 +745,9 @@ export function combat(scene, camera, spawns, api) {
       b.art.pose(b, t, dt, false, false);
       return;
     }
-    root.visible = d < 86;
+    root.visible = d < 100;
+    // Distant patrols sleep instead of routing through unseen scenery.
+    if (d > 126 && !b.alert && !b.windup) return;
     for (const key of ['cool', 'stun', 'swing', 'alert', 'vision', 'wait', 'patrol'])
       b[key] = Math.max(0, b[key] - dt);
     if (Math.abs(b.pushX) + Math.abs(b.pushZ) > 0.01) knockback(b, ground, dt);

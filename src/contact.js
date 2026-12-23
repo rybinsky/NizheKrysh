@@ -1,3 +1,4 @@
+import { harbourBanks, outerBanks } from './bounds.js';
 import { massRatio } from './hydrodynamics.js';
 // Overlapping circles in the horizontal plane follow the narrowing waterline.
 // Progressively correct the deepest contact, using the contact arm for yaw torque.
@@ -10,12 +11,6 @@ const stations = [
   [0.92, 1.84],
   [2.12, 1.78],
   [2.83, 1.29],
-];
-const bound = [
-  { x: 0, z: 123, w: 250, d: 4 },
-  { x: 0, z: -123, w: 250, d: 4 },
-  { x: 123, z: 0, w: 4, d: 250 },
-  { x: -123, z: 0, w: 4, d: 250 },
 ];
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 function deepest(b, list) {
@@ -51,6 +46,7 @@ function deepest(b, list) {
 const invI = 1 / 6.3;
 export function move(b, rects, dx, dz, angle, dt = 0) {
   // Broad phase once for the entire swept course, not every substep.
+  const bound = b.openWater ? outerBanks : harbourBanks;
   const obstacles = [];
   const radius = 4.5 * (b.scale || 1);
   const reach = radius + Math.hypot(dx, dz) + Math.abs(angle) * radius + 0.5;

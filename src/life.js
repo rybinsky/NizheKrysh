@@ -8,6 +8,7 @@ import { surface, halo } from './textures.js';
 import { height } from './hydrodynamics.js';
 import { distance, delta, clamp } from './route.js';
 import { plots, shop } from './expedition.js';
+import { regionalResidents } from './regionalResidents.js';
 
 const weapons = { axe: hatchet, pistol, rifle, shotgun };
 
@@ -461,11 +462,13 @@ export function life(scene, flats, geo) {
     { x: -1.7, z: 66, toX: -1.7, toZ: 56, y: 1.25 },
     { x: 31.9, z: -60, toX: 31.9, toZ: -64, y: 1.25 },
     { x: -37.8, z: -4.35, toX: -35.5, toZ: -4.35, y: 1.25, building: 3, level: 0, engineer: true },
+    ...regionalResidents,
   ];
   for (const [i, a] of spots.entries()) {
-    const name = a.engineer ? 'Яков' : a.trader ? 'Боцман' : names[i % names.length],
-      isMale = !!a.engineer || male.has(name);
-    const art = inhabitant(scene, i, isMale);
+    const name = a.name ?? (a.engineer ? 'Яков' : a.trader ? 'Боцман' : names[i % names.length]),
+      isMale = a.isMale ?? (!!a.engineer || male.has(name));
+    const art = inhabitant(scene, a.look ?? i, isMale);
+    if (a.region) art.root.visible = false;
     art.root.rotation.order = 'YXZ';
     art.root.rotation.y = a.trader ? Math.PI : Math.atan2(a.x - a.toX, a.z - a.toZ);
     people.push({
@@ -476,7 +479,7 @@ export function life(scene, flats, geo) {
       origin: { x: a.x, z: a.z },
       goal: { x: a.toX, z: a.toZ },
       name,
-      job: a.engineer ? 'мастер верфи' : a.trader ? 'оружейник' : jobs[i % jobs.length],
+      job: a.job ?? (a.engineer ? 'мастер верфи' : a.trader ? 'оружейник' : jobs[i % jobs.length]),
       speed: 0,
       forward: true,
       wait: 0,
@@ -541,6 +544,10 @@ export function life(scene, flats, geo) {
       recovery(a, dt);
       a.alarm = Math.max(0, a.alarm - dt);
       if (!a.alarm) a.threat = null;
+      if (distance(a, p) > (a.region ? 70 : 135)) {
+        a.art.root.visible = false;
+        continue;
+      }
       const threat = bots.find((b) => {
         if (!(b.hp > 0 && Math.abs(b.y - a.y) < 1.3 && distance(b, a) < 6)) return false;
         const d = new T.Vector3(b.x - a.x, b.y - a.y, b.z - a.z),

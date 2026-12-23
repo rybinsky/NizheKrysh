@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Ниже крыш • Последняя переправа</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Ниже крыш • Вторая волна</title>
 <style>/*CSS*/</style></head>
 <body>
 <canvas id="world"></canvas>
@@ -20,18 +20,19 @@
  <div class="veil"></div>
  <header><svg width="44" height="32" viewBox="0 0 44 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 17 22 3l20 14M2 21q5 -4 10 0t10 0t10 0t10 0M2 27q5 -4 10 0t10 0t10 0t10 0"/></svg> Каскадское водохранилище</header>
  <div class="title">
- <div class="sub">Выживание　 /　 Последняя переправа</div><h1>Ниже<br>крыш</h1>
- <p>После прорыва дамбы на рынке застряли 23 человека.<br>Обустраивай лагерь, спасай людей и открой путь буксиру.</p>
- <div class="modes"><button class="primary" id="continue" hidden>Продолжить</button><button class="primary" id="survive">Начать выживание</button><button id="help">Управление</button></div>
+ <div class="sub">Выживание　 /　 Вторая волна</div><h1>Ниже<br>крыш</h1>
+ <p>За плотиной снова дрожит земля. Спаси 23 жителей рынка и реши, какой канал открыть. Выбери, откуда начать.</p>
+ <div class="modes"><button class="primary" id="continue" hidden>Продолжить</button><button class="primary" id="overland">По шоссе · Лесопилка</button><button id="survive">По воде · Спасти Лиду</button><button id="help">Управление</button></div>
  <div class="legacy"><button id="start">История «Первый звонок»</button><button id="checkpoint">С этапа «К станции»</button></div>
  </div>
- <footer>Каскад　 /　 0.7</footer>
+ <footer>Каскад　 /　 0.8</footer>
 </div>
 <div id="voyage" hidden>
  <div id="blood"></div><div id="mission"><small id="district"></small><strong id="objective"></strong><div id="detail"></div><div id="progress"></div></div>
  <div id="status"></div><div id="clock"></div><div id="bearing"></div><div id="alarm"></div>
  <nav id="quick">
  <button id="showJournal" title="План эвакуации (J)" aria-label="Журнал"><svg viewBox="0 0 24 24"><path d="M6 3H20V21H6Z M3 7H8 M3 12H8 M3 17H8 M11 8H17 M11 12H17"/></svg><span>Журнал</span><kbd>J</kbd></button>
+ <button id="showCampaign" title="Вторая волна (U)" aria-label="Вторая волна"><svg viewBox="0 0 24 24"><path d="M12 8v13M9 21h6M8 15a6 6 0 0 1 0-10m8 0a6 6 0 0 1 0 10M5 18a10 10 0 0 1 0-16m14 0a10 10 0 0 1 0 16"/></svg><span>Посты</span><kbd>U</kbd></button>
  <button id="showCamp" title="Рецепты и стройка (K)" aria-label="Мастерская"><svg viewBox="0 0 24 24"><path d="M3 20L13 10 M11 5L15 2L22 9L18 13Z M3 4L8 9 M13 14L20 21"/></svg><span>Создать</span><kbd>K</kbd></button>
  <button id="showMap" title="Карта (M)" aria-label="Карта"><svg viewBox="0 0 24 24"><path d="M3 5 9 3 15 5 21 3V19L15 21 9 19 3 21Z M9 3V19 M15 5V21"/></svg><span>Карта</span><kbd>M</kbd></button>
  <button id="showBag" title="Рюкзак (I)" aria-label="Рюкзак"><svg viewBox="0 0 24 24"><path d="M5 19V10Q5 5 10 5H14Q19 5 19 10V19Q19 21 17 21H7Q5 21 5 19Z M9 5V4Q9 2 12 2T15 4V5 M8 21V14H16V21 M8 10H16"/></svg><span>Рюкзак</span><kbd>I</kbd></button>

@@ -7,7 +7,8 @@ const hill = 1.25;
 const sides = [-1, 1];
 const shoulder = (x, z) =>
   Math.abs(z - 90) < 5.7 ||
-  (Math.abs(x) < 5.7 && z < 90) ||
+  Math.abs(x) < 6.9 ||
+  (Math.abs(x)<13 && z>88 && z<104) ||
   Math.hypot(Math.abs(x) - 99, z - 90) < 10.4 ||
   (x > 69 && x < 90 && z >= 94 && z < 105);
 const harbor = (x, z) => x >= 38 && x <= 58 && z < 81;
@@ -42,8 +43,8 @@ function groundMaterial(random, solids) {
     for (const border of [1, 0]) {
       const col = border ? '#908474' : '#535552';
       c.fillStyle = col;
-      c.fillRect(-99, 85 - border, 198, 10 + 2 * border);
-      c.fillRect(-5 - border, 72, 10 + 2 * border, 18);
+      c.fillRect(-110, 85 - border, 220, 10 + 2 * border);
+      c.fillRect(-5 - border, 72, 10 + 2 * border, 44);
       c.fillRect(70 - border, 93, 19 + 2 * border, 11 + border);
       c.fillRect(-89 - border, 93, 20 + 2 * border, 15 + border);
       c.fillRect(-54 - border, 93, 22 + 2 * border, 20 + border);
@@ -65,10 +66,11 @@ function groundMaterial(random, solids) {
     c.fillStyle = '#d8cfad9a';
     for (const s of sides) {
       c.fillRect(s * 4.65, 72, 0.133, 12.94);
-      for (let i = 0; i < 2; i++) c.fillRect(i ? 5 : -90, 90 + s * 4.59, 85, 0.136);
+      c.fillRect(s * 4.65, 95, 0.133, 21);
+      for (let i = 0; i < 2; i++) c.fillRect(i ? 5 : -110, 90 + s * 4.59, 105, 0.136);
     }
     c.fillStyle = '#eadbb0aa';
-    for (let j = -22; j <= 22; j++) if (Math.abs(j) > 1) c.fillRect(j * 4 - 0.92, 89.91, 1.84, 0.16);
+    for (let j = -27; j <= 27; j++) if (Math.abs(j) > 1) c.fillRect(j * 4 - 0.92, 89.91, 1.84, 0.16);
     for (let i = 0; i < 8; i++) c.fillRect(70.37 + i * 2.57, 98.94, 0.132, 4.8);
     c.fillRect(70.37, 103.65, 18.08, 0.122);
     c.fillRect(-4.63, 84.32, 4.65, 0.26);
@@ -80,14 +82,14 @@ function groundMaterial(random, solids) {
     for (const s of sides)
       for (const k of sides) {
         for (let j = 0; j < 920; j++) {
-          const x = -98 + j * 0.213,
+          const x = -110 + j * 0.24,
             z = 90 + s * 2.35 + k * 0.84 + 0.19 * Math.sin(x * 0.27);
           c.fillStyle = 'rgba(19,16,13,' + (0.049 + random() * 0.135) + ')';
           c.fillRect(x, z, 0.21, 0.194);
           c.fillRect(x, z - 0.036, 0.073, 0.264);
         }
         for (let j = 0; j < 94; j++) {
-          const z = 72 + j * 0.192,
+          const z = 72 + j * 0.468,
             x = s * 2.32 + k * 0.8 + 0.11 * Math.cos(z);
           c.fillRect(x, z, 0.17, 0.174);
           c.fillRect(x - 0.045, z, 0.26, 0.061);
@@ -114,12 +116,7 @@ function groundMaterial(random, solids) {
     }
     for (let j = 0; j < 17500; j++) {
       c.fillStyle = j % 3 ? '#10131055' : '#e5c0874a';
-      c.fillRect(
-        random() * 220 - 110,
-        72 + 44 * random(),
-        0.025 + random() * 0.146,
-        0.025 + random() * 0.066,
-      );
+      c.fillRect(random() * 220 - 110, 72 + 44 * random(), 0.025 + random() * 0.146, 0.025 + random() * 0.066);
     }
     for (const b of solids)
       if (b.bottom === hill) {
@@ -141,12 +138,16 @@ function groundMaterial(random, solids) {
     }
     c.putImageData(pixels, 0, 0);
   });
+  return gravel(map, 94, 19);
+}
+
+export function gravel(map, tilesX, tilesZ) {
   const grit = photo('surfaces', 1).clone();
   grit.wrapS = grit.wrapT = T.MirroredRepeatWrapping;
-  grit.repeat.set(94, 19);
+  grit.repeat.set(tilesX, tilesZ);
   grit.needsUpdate = true;
   const m = new T.MeshStandardMaterial({ map, bumpMap: grit, bumpScale: 0.038, roughness: 0.93 });
-  m.userData.roadSurface=true;
+  m.userData.roadSurface = true;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.rainLevel = breeze.squall;
     sh.fragmentShader =
@@ -173,7 +174,7 @@ function groundMaterial(random, solids) {
   return m;
 }
 
-function grassTuft(random) {
+export function grassTuft(random) {
   const xyz = [],
     uv = [],
     colors = [];
@@ -261,7 +262,7 @@ export function upland(scene) {
   for (let i = 0; i < 188; i++) {
     const x = -109 + random() * 218,
       z = i % 3 ? 115.92 : 72.11;
-    if (z < 74 && (Math.abs(x) < 21 || harbor(x, z))) continue;
+    if (z > 114 || (z < 74 && (Math.abs(x) < 21 || harbor(x, z)))) continue;
     const r = 0.33 + random() * 1.35;
     mesh(yard, rock, stone, x, 0.29, z, r * 1.86, r, r * 1.19).rotation.y = random() * 6;
   }
@@ -312,8 +313,7 @@ export function upland(scene) {
       );
     cyl(yard, steel, x, hill + h + 0.33, 108, 0.412, 0.71);
     for (let u of sides) put(steel, x + u * 0.31, 105.511, 0.056, h + 0.63, 0.062);
-    for (let j = 0; j < Math.floor(h / 0.34); j++)
-      put(steel, x, 105.51, 0.621, 0.047, 0.052, j * 0.34 + 0.23);
+    for (let j = 0; j < Math.floor(h / 0.34); j++) put(steel, x, 105.51, 0.621, 0.047, 0.052, j * 0.34 + 0.23);
   }
   for (let k = 0; k < 2; k++) {
     const x = -58 - k * 3;
@@ -380,7 +380,7 @@ export function upland(scene) {
   }
   // Direction boards face traffic arriving from the north (+Z travel).
   const plaques = [
-    [0, 96.54, 2.28, 7.28, 1.23, '← СТОЯНКА     БЛОКПОСТ →', '#164b48'],
+    [0, 106.54, 5.16, 13.9, 1.98, '← ДЕПО     ↑ РАДИОЦЕНТР     ЛЕСОПИЛКА →', '#164b48'],
     [-80, 97.01, 4.63, 7.8, 1.123, 'К П П    /    03', '#772f19'],
     [78.5, 105.41, 3.18, 5.45, 0.92, 'СТОЯНКА', '#194547'],
     [-43, 101.56, 5.16, 6.8, 0.902, 'С К Л А Д    12', '#304546'],
@@ -414,7 +414,7 @@ export function upland(scene) {
   for (const [i, [x, z, y, w, h]] of plaques.entries()) {
     put(steel, x, z + 0.09, w + 0.097, h + 0.086, 0.138, y - h * 0.5 - 0.043);
     if (i === 0) {
-      for (const s of sides) wall(steel, x + s * 2.74, z + 0.12, 0.117, 2.34, 0.117);
+      for (const s of sides) wall(steel, x + s * 6.76, z + 0.12, 0.155, 5.16, 0.155);
     }
     const j = signPos.length / 3;
     for (const [u, v] of [
@@ -470,6 +470,7 @@ export function upland(scene) {
       const a = (i * Math.PI) / 7;
       const x = s * (99 + 10.36 * Math.sin(a)),
         z = 90 + 10.36 * Math.cos(a);
+      if (Math.abs(z - 90) < 6) continue;
       wall(steel, x, z, 0.256, 0.752, 0.256);
       put(white, x, z, 0.273, 0.271, 0.271, 0.354);
     }
@@ -493,9 +494,7 @@ export function upland(scene) {
   const clearLand = (x, z, r) =>
     !harbor(x, z) &&
     !shoulder(x, z) &&
-    !solids.some(
-      (o) => o.top > hill && Math.abs(o.x - x) < o.w * 0.5 + r && Math.abs(o.z - z) < o.d * 0.5 + r,
-    );
+    !solids.some((o) => o.top > hill && Math.abs(o.x - x) < o.w * 0.5 + r && Math.abs(o.z - z) < o.d * 0.5 + r);
   function tree(x, z, h) {
     if (!clearLand(x, z, 0.93)) return;
     const r = h * 0.013;

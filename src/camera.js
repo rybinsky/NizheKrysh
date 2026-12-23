@@ -11,7 +11,8 @@ export function clearSight(roots) {
   const seen = new Set();
   for (const root of roots)
     root.traverse((o) => {
-      if (!o.isMesh || seen.has(o.material) || o.material.userData?.roadSurface) return;
+      if (!o.isMesh || Array.isArray(o.material) || seen.has(o.material) || o.material.userData?.roadSurface)
+        return;
       const m = o.material;
       seen.add(m);
       const old = m.onBeforeCompile,

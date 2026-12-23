@@ -45,7 +45,7 @@ final class Kaskad: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
     )
     window.isReleasedWhenClosed = false
-    window.title = "Ниже крыш  ·  Последняя переправа"
+    window.title = "Ниже крыш  ·  Вторая волна"
     window.minSize = NSSize(width: 840, height: 580)
     window.acceptsMouseMovedEvents = true
     window.delegate = self
@@ -197,7 +197,8 @@ final class Kaskad: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
   // Isolated smoke run never moves or hides the user's cursor or touches their saves.
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard check else { return }
-    view.evaluateJavaScript("document.querySelector('#survive').click()")
+    let road = CommandLine.arguments.contains("--road")
+    view.evaluateJavaScript(road ? "document.querySelector('#overland').click()" : "document.querySelector('#survive').click()")
     verify(0)
   }
   func verify(_ index: Int) {
@@ -234,7 +235,8 @@ final class Kaskad: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
                 [self] msg, _ in
                 print("CHECK menu", msg ?? "")
                 let ok =
-                  capturedInCheck && rotation.hasPrefix("036") && rotation.hasSuffix("92 5")
+                  capturedInCheck && rotation.hasPrefix(CommandLine.arguments.contains("--road") ? "216" : "036")
+                  && rotation.hasSuffix("92 5")
                   && (msg as? String ?? "").contains("Пауза")
                 exit(ok ? 0 : 4)
               }

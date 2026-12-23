@@ -3,27 +3,14 @@ import { breeze } from './weather.js';
 import { drive, swimCycle } from './swim.js';
 import { MathUtils } from 'three';
 
-const { clamp, lerp, smoothstep } = MathUtils;
+const { clamp } = MathUtils;
 const states = new WeakMap();
-
-// Two contacts per cycle of the retargeted walk (31 frames) and run (21).
-// Match the blend in actors.move even when the body is hidden in first person.
-function contactsPerSecond(speed) {
-  return (
-    2 *
-    lerp(
-      clamp(speed / 1.52, 0.42, 1.49) * (30 / 31),
-      clamp(speed / 4, 0.6, 1.31) * (30 / 21),
-      smoothstep(speed, 1.85, 3.72),
-    )
-  );
-}
 
 export function foley(p, dt, indoor) {
   if (!(dt > 0)) return;
   let state = states.get(p);
   if (!state) {
-    state = { phase: 0, land: -1, roll: -1, rest: 0 };
+    state = { phase: p.stepPhase, land: -1, roll: -1, rest: 0 };
     states.set(p, state);
   }
   const lastRoll = state.roll,
@@ -32,7 +19,7 @@ export function foley(p, dt, indoor) {
   state.land = p.landPower > 0 ? p.landTime : -1;
   state.rest = Math.max(0, state.rest - dt);
   const before = state.phase;
-  state.phase = 0;
+  state.phase = p.stepPhase;
   if (p.driving || p.transition || p.hp <= 0) return;
   if (p.splash > 0) {
     footstep('water', clamp(0.44 + p.splash * 0.56, 0.4, 1.28), 0, 'splash');
@@ -65,9 +52,8 @@ export function foley(p, dt, indoor) {
     return;
   }
   if (state.rest || !(p.speed > 0.34)) return;
-  const next = before + dt * contactsPerSecond(p.speed);
-  state.phase = next % 1;
-  if (next >= 1) {
+  // Two contacts per cycle, on the same clock as the hero's actual stride.
+  if (Math.floor(p.stepPhase / Math.PI) !== Math.floor(before / Math.PI)) {
     const strength = (1 - 0.62 * (p.duck || 0)) * clamp(0.29 + 0.11 * p.speed, 0.35, 0.94);
     footstep(surface, strength, wet);
   }

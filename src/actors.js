@@ -1,4 +1,6 @@
 import { stroke, axeAngles } from './combatMotion.js';
+import { cadence } from './gait.js';
+import { poseClock } from './motionLayer.js';
 import { swimPose } from './swim.js';
 import * as T from 'three';
 
@@ -124,6 +126,7 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
   }
   const pelvis = joints.Hips.position.clone(),
     mixer = new T.AnimationMixer(body);
+  const updatePose = hero ? poseClock(mixer, joints) : (dt) => mixer.update(dt);
   const actions = {};
   for (const a of model.clips) {
     const act = mixer.clipAction(a).play();
@@ -159,7 +162,7 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
     adjust(root, joints.Head, Y, yawPart * 0.67);
     adjust(root, joints.Head, X, pitchPart * 0.72);
   }
-  function move(dt, speed, closed = 0) {
+  function move(dt, speed, closed = 0, gaitPhase) {
     const turn = 1 - Math.exp(-dt * 10),
       running = T.MathUtils.smoothstep(speed, 1.85, 3.72);
     const walk = Math.min(1, speed / 0.65) * (1 - running);
@@ -170,16 +173,15 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
     // cycles while they cross-fade to avoid opposing footfalls cancelling.
     const wt = actions.Walk.getClip().duration,
       rt = actions.Run.getClip().duration;
-    const cadence = T.MathUtils.lerp(
-      clamp(speed / 1.52, 0.42, 1.49) / wt,
-      clamp(speed / 4, 0.6, 1.31) / rt,
-      running,
-    );
-    actions.Walk.timeScale = cadence * wt;
-    actions.Run.timeScale = cadence * rt;
+    // The hero's clock advances with actual movement, including short
+    // frames that end in a collision. NPCs supply speed rather than phase.
+    const rate = gaitPhase === undefined ? cadence(speed) : 0;
+    if (gaitPhase !== undefined) actions.Walk.time = ((gaitPhase / (2 * Math.PI)) % 1) * wt;
+    actions.Walk.timeScale = rate * wt;
+    actions.Run.timeScale = rate * rt;
     actions.Run.time = (actions.Walk.time / wt) * rt;
 
-    mixer.update(dt);
+    updatePose(dt);
     const t = mixer.time + i * 1.637;
     const beat = t % (3.1 + (i % 6) * 0.39);
     const shut = Math.max(

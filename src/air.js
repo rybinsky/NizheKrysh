@@ -190,7 +190,7 @@ export function air(s, compact = false) {
     plume(b.onFoot ? { ...b, speed: b.swimming ? b.speed : 0, scale: 0.18, hit: 0, load: 0 } : b, t, dt);
   };
   tick.shoreline = (blocks) => {
-    const size = 1024;
+    const size = 3072;
     shore.image = { data: coastline(blocks, size), width: size, height: size };
     shore.needsUpdate = true;
   };

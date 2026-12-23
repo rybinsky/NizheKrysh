@@ -1,3 +1,4 @@
+import { onRoad } from './geography.js';
 import { clamp, delta, distance } from './route.js';
 export const depot = { x: -80, z: 100, y: 1.25 };
 export const bunker = { x: 80, z: 100, y: 1.25 };
@@ -17,7 +18,8 @@ export const initialCar = () => ({
   roll: 0,
   slip: 0,
 });
-export const asphalt = (c) => Math.abs(c.z - 90) < 5 || (Math.abs(c.x) < 4 && c.z < 90);
+export const asphalt = ({ x, z }) =>
+  (Math.abs(x) <= 110 && Math.abs(z - 90) < 5) || (Math.abs(x) < 5 && z >= 72 && z <= 116) || onRoad(x, z);
 export const roadStock = [
   ['metal', -87, 108],
   ['wood', -81, 106],
@@ -45,12 +47,12 @@ export function hull(c) {
     top: c.y + (d === 1.31 ? 1.22 : 2.02),
   }));
 }
-function valid(c, geo, people) {
+export function canDrive(c, geo, people) {
   const s = Math.sin(c.yaw),
     co = Math.cos(c.yaw);
   // Four tyres must have support. Sample bumper corners separately, so
   // a thin post cannot slide between tyre tracks on a swept turn.
-  for (const d of [-1.89, -0.63, 0.63, 1.89]) {
+  for (const d of [-1.89, -1.26, -0.63, 0, 0.63, 1.26, 1.89]) {
     for (const w of [-0.73, 0, 0.73]) {
       const x = c.x + s * d + co * w,
         z = c.z - co * d + s * w;
@@ -79,13 +81,16 @@ export function drive(c, dt, { gas, turn, brake, wet = 0 }, geo, people = []) {
     const abs = Math.abs(c.speed),
       previous = c.speed;
     c.steer = approach(c.steer, turn * clamp(0.72 - abs * 0.026, 0.32, 0.72), h * (turn ? 1.85 : 2.65));
+    // On loose ground rolling resistance rises but inertia is preserved.
+    // Never erase half the speed in a single frame when crossing a verge.
+    const drag = (paved ? 0.46 : 1.36) + abs * abs * (paved ? 0.0085 : 0.014);
+    const limit = paved ? (c.pickup ? 22.5 : 25) : c.pickup ? 15.3 : 13.2;
     if (brake || gas * c.speed < 0) c.speed = approach(c.speed, 0, h * grip * (brake ? 10.4 : 7.7));
-    else if (gas) c.speed += h * gas * (gas > 0 ? (c.pickup ? 5.2 : 5.9) : 3.9) * (0.64 + 0.36 * grip);
-    c.speed = clamp(
-      approach(c.speed, 0, h * ((paved ? 0.48 : 1.21) + abs * abs * 0.014)),
-      -5.6,
-      paved ? (c.pickup ? 15 : 17) : c.pickup ? 13 : 11.5,
-    );
+    else if (gas && c.speed <= limit) {
+      const engine = gas > 0 ? (c.pickup ? 5.8 : 6.25) : 3.9;
+      c.speed += h * gas * engine * (0.64 + 0.36 * grip);
+    }
+    c.speed = clamp(approach(c.speed, 0, h * drag), -5.6, Math.max(previous, limit));
     const requested = (c.speed * Math.tan(c.steer)) / 2.66;
     const yawRate = clamp(requested, (-9 * grip) / Math.max(abs, 1), (9 * grip) / Math.max(abs, 1));
     c.slip += ((-0.24 * c.speed * yawRate) / grip - c.slip) * (1 - Math.exp(-h * 8 * grip));
@@ -104,7 +109,7 @@ export function drive(c, dt, { gas, turn, brake, wet = 0 }, geo, people = []) {
       y: c.y,
       yaw,
     };
-    if (valid(next, geo, people)) Object.assign(c, next);
+    if (canDrive(next, geo, people)) Object.assign(c, next);
     else {
       impact = Math.max(impact, abs);
       c.speed = abs > 1 ? -c.speed * 0.09 : 0;

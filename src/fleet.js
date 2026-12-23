@@ -1,3 +1,4 @@
+import { worldLimit } from './bounds.js';
 import { cutter } from './boat.js';
 import { moorSkiff } from './skiffs.js';
 import { surface } from './textures.js';
@@ -74,7 +75,7 @@ function fenderKit(b) {
   batch(g);
   return g;
 }
-export function fleet(scene, blocks, geo, tell, impact = () => {}) {
+export function fleet(scene, blocks, geo, tell, impact = () => {}, outposts = []) {
   const materials = { wood: surface(3), tar: surface(2, 0x454649), bar: surface(2), warm: basic(0xffd88d) };
   const boats = [
     [5, 42, 0],
@@ -90,6 +91,7 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
       z,
       yaw,
       scale,
+      openWater: true,
       speed: 0,
       ...dynamics(),
       mesh: i ? moorSkiff(scene, x, z, i % 2 ? 1 : -1, materials, true, i) : cutter(scene),
@@ -104,7 +106,8 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
     tilt = 0,
     zoom = 1,
     contacts = [];
-  let freightMesh,
+  let captain,
+    freightMesh,
     assist = 0;
   function equip(b, p) {
     b.freight = clamp(p.freight || 0, 0, 2);
@@ -124,6 +127,7 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
   }
   function board(b, p) {
     equip(b, p);
+    captain = p;
     active = b;
     path = [];
     p.driving = true;
@@ -210,7 +214,7 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
       for (const side of [-1, 1]) {
         const x = b.x + side * (b.scale * 2 + 0.53) * Math.cos(b.yaw),
           z = b.z + side * (b.scale * 2 + 0.53) * Math.sin(b.yaw);
-        if (geo.clear(x, -0.9, z) && Math.max(Math.abs(x), Math.abs(z)) < 119.4) {
+        if (geo.clear(x, -0.9, z) && Math.max(Math.abs(x), Math.abs(z)) < worldLimit - 0.5) {
           dst = { x, y: -0.9, z };
           break;
         }
@@ -249,12 +253,20 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
   }
   // Dock markers are offsets on the map, so use the actual pier geometry
   // for both clearance and the last straight leg.
-  const piers = docks.map((d) => {
+  const harbours = [...docks, ...outposts];
+  const piers = harbours.map((d) => {
     const rect = blocks.find(
       (o) => o.w === 5 && o.d === 10 && Math.abs(o.x - d.x) < 6 && Math.abs(o.z - d.z) < 2,
     );
     return { ...rect, out: d === docks[0] ? -1 : 1 };
   });
+  function floatingObstacles(p, add) {
+    if (!p.job) return;
+    if (!p.medic && !p.passenger) add(raft, 1.36);
+    for (let i = 0; i < 2; i++) if (!((p.delivered | p.cargo) & (1 << i))) add(filters[i], 0.61);
+    if (count(p) === 3) add(beacon, 0.64);
+    if (p.evacuated && !p.freight) add(contract(p), 0.6);
+  }
   function route(target) {
     const b = active;
     if (!b) return;
@@ -263,7 +275,11 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
       tell('Ручное управление');
       return;
     }
-    const end = piers[docks.findIndex((d) => d.x === target.x && d.z === target.z)];
+    const hazards = contacts.slice();
+    floatingObstacles(captain, (point, r) => {
+      if (distance(target, point) > 0.1) hazards.push({ ...point, w: 2 * r, d: 2 * r });
+    });
+    const end = piers[harbours.findIndex((d) => d.x === target.x && d.z === target.z)];
 
     const offset = b.scale === 1 ? 5.25 : 4.42,
       margin = b.scale === 1 ? 4.66 : 2.78;
@@ -273,11 +289,11 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
     // so neither the bow nor the stern sweeps through the jetty.
     let exit = b;
     if (home) {
-      exit = { x: b.x, z: home.z + home.out * 12.5 };
+      exit = { x: b.x, z: home.z + home.out * 12.5, openWater: true };
       exit.reverse = Math.abs(delta(course(b, exit) - b.yaw)) > Math.PI / 2;
     }
     if (!end) {
-      path = plotRoute(exit, contacts, { x: target.x, z: target.z, afloat: true }, margin);
+      path = plotRoute(exit, hazards, { x: target.x, z: target.z, afloat: true }, margin);
       if (path.length && exit !== b) path.unshift(exit);
       tell(path.length ? 'Курс на цель · Держи W до остановки' : 'Нет свободного подхода к цели', 3);
       return;
@@ -299,7 +315,7 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
           )
       )
         continue;
-      const route = plotRoute(exit, contacts, approach, margin);
+      const route = plotRoute(exit, hazards, approach, margin);
       if (!route.length) continue;
       path = route;
       if (exit !== b) path.unshift(exit);
@@ -357,15 +373,15 @@ export function fleet(scene, blocks, geo, tell, impact = () => {}) {
       function buoy(point, radius) {
         if (distance(b, point) < 9) contacts.push({ ...point, radius });
       }
-      if (p.job) {
-        if (!p.medic && !p.passenger) buoy(raft, 1.36);
-        for (let i = 0; i < 2; i++) if (!((p.delivered | p.cargo) & (1 << i))) buoy(filters[i], 0.61);
-        if (count(p) === 3) buoy(beacon, 0.64);
-        if (p.evacuated && !p.freight) buoy(contract(p), 0.6);
-      }
+      floatingObstacles(p, buoy);
+      const cruise =
+        p.turbines?.['ВЭУ-2'] &&
+        gas > 0 &&
+        Math.abs(b.speed) > 7 &&
+        !contacts.some((o) => Math.abs(o.x - b.x) < o.w / 2 + 38 && Math.abs(o.z - b.z) < o.d / 2 + 38);
       const collided = steer(
         b,
-        gas * (b.model === 4 ? 1.36 : b.scale < 1 ? 1.18 : 1),
+        gas * (cruise ? 1.58 : 1) * (b.model === 4 ? 1.36 : b.scale < 1 ? 1.18 : 1),
         turn,
         dt,
         contacts,

@@ -39,7 +39,7 @@ export function footing(geo, j, local, point) {
   }
   return (p, dt) => {
     for (const leg of legs) {
-      if (!p.grounded || p.landPower || p.takeoff) {
+      if (!p.grounded || (p.landPower && p.speed < 2.25) || p.takeoff) {
         leg.lift = 0;
         continue;
       }

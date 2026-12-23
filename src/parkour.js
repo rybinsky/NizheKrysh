@@ -1,4 +1,6 @@
 import { clamp } from './route.js';
+import { worldLimit } from './bounds.js';
+import { sprintSpeed } from './gait.js';
 const duration = 1.03;
 // A full shoulder roll needs enough clearance to recover on both feet.
 // Use the narrow and broad collision checks again while moving since a
@@ -6,6 +8,7 @@ const duration = 1.03;
 function pass(p, r, geo, d, people) {
   const x = p.x + r.dx * d,
     z = p.z + r.dz * d;
+  if (Math.max(Math.abs(x), Math.abs(z)) > worldLimit) return false;
   if (Math.abs(geo.floor(x, z, p.y + 0.08, 0) - p.y) > 0.08 || !geo.clear(x, p.y, z, 0.41)) return false;
   for (const a of people) {
     if (
@@ -24,7 +27,7 @@ export function beginRoll(p, geo, f = 0, h = 0, people = []) {
   if (p.energy < 22 || p.tired) return 'Для переката нужно 22 энергии';
   const yaw = p.yaw + (h || f ? Math.atan2(h, f) : 0);
   const r = { u: 0, yaw, dx: Math.sin(yaw), dz: -Math.cos(yaw), length: 0, moved: 0 };
-  const max = 2.12 + clamp(p.vx * r.dx + p.vz * r.dz, 0, 5.7) * 0.155;
+  const max = 2.12 + clamp(p.vx * r.dx + p.vz * r.dz, 0, sprintSpeed) * 0.155;
   for (let d = 0.08; d <= max; d += 0.08) {
     if (!pass(p, r, geo, d, people)) break;
     r.length = d;
@@ -33,7 +36,8 @@ export function beginRoll(p, geo, f = 0, h = 0, people = []) {
   p.roll = r;
   p.energy -= 22;
   p.crouch = false;
-  p.takeoff = p.duck = p.vy = p.offset = p.landPower = p.landTime = 0;
+  p.takeoff = p.jumpBuffer = p.edgeGrace = 0;
+  p.duck = p.vy = p.offset = p.landPower = p.landTime = 0;
   return '';
 }
 export function advanceRoll(p, geo, dt, people = []) {

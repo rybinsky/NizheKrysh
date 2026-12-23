@@ -1,3 +1,5 @@
+import { campaignPanels } from './campaignPanels.js';
+import { completed, markSite } from './campaign.js';
 import { loaded, select, complete, count, jobTitle } from './dispatch.js';
 import {
   plans,
@@ -37,6 +39,7 @@ export function ledger({
     a.disabled = !fn;
     if (fn) a.onclick = fn;
     parent.append(a);
+    return a;
   }
   function show(kind, small, title, text, buttons) {
     panel(kind, small, title, '<p>' + text + '</p><section></section>', buttons, 'ledger');
@@ -50,6 +53,7 @@ export function ledger({
   }
   function changeJob(id) {
     if (select(p, id)) {
+      markSite(p, null);
       ships.cancelRoute();
       commit('Курс выбран · ' + jobTitle(p));
     }
@@ -83,6 +87,16 @@ export function ledger({
                 ? ' Сначала верни пассажира или груз на рынок.'
                 : ' Выбери вызов, чтобы сменить маршрут.'),
       buttons,
+    );
+    const regional = !!p.campaign.active;
+    row(
+      q,
+      '↗',
+      'Вторая волна · U',
+      'Три района, навыки и выбор судьбы плотины. Можно отправиться уже сейчас.',
+      completed(p) + ' из 9',
+      campaignJournal,
+      regional,
     );
     const list = [
       [
@@ -126,7 +140,7 @@ export function ledger({
     ];
     for (const [i, [id, name, desc, price]] of list.entries()) {
       const ready = complete(p, id),
-        active = p.job === id && !p.trackRoad,
+        active = p.job === id && !p.trackRoad && !regional,
         blocked = id === 'final' && done < 3;
       row(
         q,
@@ -151,6 +165,7 @@ export function ledger({
         p.coil || loaded(p)
           ? null
           : () => {
+              p.campaign.active = null;
               p.trackRoad = !p.trackRoad;
               ships.cancelRoute();
               commit(p.trackRoad ? 'На юг к машине · Оттуда на запад' : 'Курс восстановлен');
@@ -165,8 +180,14 @@ export function ledger({
         jobTitle(p),
         'Доставка на рынок · Премия 20 марок за возврат за 45 секунд.',
         '+45 марок',
-        null,
-        true,
+        regional
+          ? () => {
+              markSite(p, null);
+              ships.cancelRoute();
+              commit('Курс на снабжение');
+            }
+          : null,
+        !regional,
       );
   }
   function workshop(b = closest()) {
@@ -307,5 +328,18 @@ export function ledger({
       );
     }
   }
-  return { journal, workshop, trading };
+  const { campaignJournal, campaignInteraction } = campaignPanels({
+    p,
+    show,
+    row,
+    commit,
+    resume,
+    save,
+    tone,
+    ships,
+    time,
+    journal,
+    map,
+  });
+  return { journal, workshop, trading, campaignJournal, campaignInteraction };
 }

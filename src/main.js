@@ -613,10 +613,10 @@ async function play(fromDepot = false) {
     );
   }
 }
-const openGame = (restore = false) => {
+const openGame = (restore = false, road = false) => {
   if (renderer || survivalMode) return;
   survivalMode = true;
-  launch(restore).catch((err) => {
+  launch(restore, road).catch((err) => {
     document.body.classList.remove('playing');
     if (document.pointerLockElement) document.exitPointerLock();
     window.webkit?.messageHandlers?.controls?.postMessage(false);
@@ -625,23 +625,26 @@ const openGame = (restore = false) => {
     panel('Выживание', 'Ошибка запуска', String(err.message), [['Вернуться', () => location.reload()]]);
   });
 };
-$('survive').onclick = () => {
-  if (!hasSave()) return openGame(false);
+function newGame(road) {
+  if (!hasSave()) return openGame(false, road);
   panel('Переправа', 'Начать заново?', 'При следующем сохранении новый поход заменит предыдущий.', [
     ['Назад', resume],
     [
       'Начать заново',
       () => {
         resume();
-        openGame(false);
+        openGame(false, road);
       },
     ],
   ]);
-};
+}
+$('overland').onclick = () => newGame(true);
+$('survive').onclick = () => newGame(false);
 $('continue').hidden = !hasSave();
 if (!$('continue').hidden) {
-  $('survive').classList.remove('primary');
-  $('survive').textContent = 'Новый поход';
+  $('overland').classList.remove('primary');
+  $('overland').textContent = 'Заново · Шоссе';
+  $('survive').textContent = 'Заново · Вода';
 }
 $('continue').onclick = () => openGame(true);
 $('checkpoint').onclick = () => play(true);
@@ -669,7 +672,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (mode === 'home') {
-    if (e.code === 'Enter') openGame(hasSave());
+    if (e.code === 'Enter') openGame(hasSave(), true);
     return;
   }
   keys.add(e.code);

@@ -1439,3 +1439,62 @@ body.playing #belt {
     font-size: 12px;
   }
 }
+
+/* Keep long journals usable on a laptop while leaving navigation accessible. */
+#dialog .ledger .row {
+  position: sticky;
+  bottom: -1px;
+  padding: 10px 0 6px;
+  background: linear-gradient(#0c2229f5, #0c2229);
+  z-index: 2;
+}
+#dialog article.atlas {
+  width: min(93vw, max(552px, 78vh));
+  padding: 18px 24px;
+}
+#dialog .atlas h2 {
+  font-size: clamp(22px, 3.3vh, 34px);
+  margin: 6px 0 10px;
+}
+#dialog .atlas .row {
+  justify-content: center;
+  margin-top: 6px;
+}
+#dialog .atlas .legend {
+  color: #d3ded5;
+  min-height: 21px;
+  margin: 8px 0;
+}
+#plan {
+  width: min(64vh, 80vw);
+  border: 1px solid #f8f6c52e;
+}
+#voyage:not(.choosing) #quick button span {
+  display: none;
+}
+#quick button {
+  background: #061618a8;
+  border-color: #e8fafa2d;
+  padding-inline: 10px;
+}
+#quick .cursorKey {
+  color: #f8f6e1cd;
+  font-size: 11px;
+}
+#home .title p {
+  max-width: 525px;
+  margin: 3.3vh 0;
+}
+@media (max-height: 790px) {
+  #home .title h1 {
+    font-size: min(13.4vh, 12vw);
+  }
+  #home .title p {
+    font-size: 17px;
+    margin: 2.5vh 0;
+  }
+  #home .modes button {
+    padding-block: 9px;
+    min-height: 38px;
+  }
+}

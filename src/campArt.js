@@ -681,7 +681,11 @@ export function campArt(scene) {
   // A pickup changes the instance count and matrices, never the resources'
   // geometry. Only growth beyond the current capacity replaces a buffer.
   const dummy = new T.Object3D();
-  function sync(p, nodes) {
+  let bundles = [],
+    anchor = null;
+  function nearBundles(p) {
+    anchor = { x: p.x, z: p.z };
+    const nodes = bundles.filter((b) => (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 95 ** 2);
     for (const type of ['wood', 'metal', 'cloth']) {
       const live = nodes.filter((n) => n.type === type);
       let pile = piles.get(type);
@@ -714,6 +718,10 @@ export function campArt(scene) {
         o.boundingSphere = null;
       }
     }
+  }
+  function sync(p, nodes) {
+    bundles = nodes;
+    nearBundles(p);
     buildings.clear();
     gauges.length = 0;
     for (const b of p.builds) {
@@ -747,6 +755,7 @@ export function campArt(scene) {
     ghost.visible = true;
   }
   function tick(t, dt, p) {
+    if (!anchor || (anchor.x - p.x) ** 2 + (anchor.z - p.z) ** 2 > 14 ** 2) nearBundles(p);
     for (const o of buildings.children) {
       const r2 = (p.x - o.position.x) ** 2 + (p.z - o.position.z) ** 2;
       o.visible = r2 < 96 ** 2;

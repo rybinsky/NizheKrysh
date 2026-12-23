@@ -1,6 +1,41 @@
 import { Quaternion, MathUtils } from 'three';
 import curves from './mocap.json' with { type: 'json' };
+import { runPhase } from './gait.js';
 const { smoothstep, clamp, lerp } = MathUtils;
+
+// The retargeted run has an extra end sample and an abrupt shoulder change
+// at the join between left and right steps. Smooth cyclically once and
+// interpolate back to the very first pose instead of snapping at the wrap.
+const run = curves.run.slice(0, -1).map((frame, i, clip) => {
+  const prev = clip[(i + clip.length - 1) % clip.length],
+    next = clip[(i + 1) % clip.length];
+  const pose = [0.6 * frame[0] + 0.2 * (prev[0] + next[0])];
+  const rotation = new Quaternion(),
+    neighbor = new Quaternion();
+  for (let j = 1; j < frame.length; j += 4) {
+    neighbor.fromArray(prev, j).slerp(rotation.fromArray(next, j), 0.5);
+    rotation.fromArray(frame, j).slerp(neighbor, 0.4).normalize().toArray(pose, j);
+  }
+  return pose;
+});
+run.push(run[0]);
+
+// Three's mixer skips unchanged channels. When the stride freezes in the air,
+// restore its base pose first so IK and jump corrections cannot accumulate
+// from the previous render. Reuse all snapshots.
+export function poseClock(mixer, j) {
+  const rotations = [...curves.names, 'lToes', 'rToes'].map((name) => j[name].quaternion);
+  const base = rotations.map((q) => q.clone());
+  const pelvis = j.Hips.position.clone();
+  return (dt) => {
+    j.Hips.position.copy(pelvis);
+    for (let i = 0; i < rotations.length; i++) rotations[i].copy(base[i]);
+    mixer.update(dt);
+    pelvis.copy(j.Hips.position);
+    for (let i = 0; i < rotations.length; i++) base[i].copy(rotations[i]);
+  };
+}
+
 // The calibrated local rotations already account for the A pose and
 // different bone axes. Only blend adjacent samples and pin the low point.
 export function motionLayer(j, body, local) {
@@ -9,6 +44,7 @@ export function motionLayer(j, body, local) {
     b = new Quaternion();
   const hips = local(j.Hips);
   function sample(clip, frame, weight, upper = true) {
+    if (!weight) return;
     const i = Math.floor(frame),
       t = frame - i;
     const left = clip[i],
@@ -23,6 +59,11 @@ export function motionLayer(j, body, local) {
     body.position.y += weight * (hips.y + lerp(left[0], right[0], t) - y);
   }
   return function pose(p, phase, weight, arms) {
+    // Preserve the moving base pose under takeoff and recovery. Fading a
+    // landing into the slow clip and then switching to sprint pops the knee.
+    const running = smoothstep(p.speed, 2.25, 4.7);
+    if (running && !p.roll && !p.crouch)
+      sample(run, runPhase(phase, p.speed) * (run.length - 1), running * 0.94, arms);
     if (p.roll) {
       const u = p.roll.u;
       sample(curves.roll, 120 * u, smoothstep(u, 0, 0.115) * (1 - smoothstep(u, 0.8, 1)));
@@ -34,9 +75,8 @@ export function motionLayer(j, body, local) {
       sample(curves.jump, frame, weight, arms);
     } else if (p.landPower) {
       const u = p.landTime / 0.32;
-      sample(curves.jump, 75 + 31 * u, (1 - smoothstep(u, 0.48, 1)) * p.landPower, arms);
-    } else if (p.speed > 2.25 && !p.crouch) {
-      sample(curves.run, phase * 24, smoothstep(p.speed, 2.25, 4.7) * 0.94, arms);
+      const recovery = 1 - smoothstep(u, 0.48 * (1 - running), 1 - 0.51 * running);
+      sample(curves.jump, 75 + 31 * u, recovery * p.landPower, arms);
     }
   };
 }

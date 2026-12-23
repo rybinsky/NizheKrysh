@@ -1,7 +1,7 @@
 {
   "name": "nizhe-krysh",
-  "version": "0.7.0",
-  "description": "Ниже крыш. Последняя переправа",
+  "version": "0.8.0",
+  "description": "Ниже крыш. Вторая волна",
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test test/*.test.js",

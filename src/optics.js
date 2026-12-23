@@ -55,18 +55,19 @@ export function optics(renderer, samples = 4) {
   vec3 farLight=textureLod(frame,coord,5.6).rgb;
   float z=zAt(coord);
   c*=contact(z);
+  c+=vec3(.008,.011,.013)*(1.-smoothstep(.01,.14,luma(c)));
   // Cooler indirect light in shadows balances warm direct sunlight.
   c*=mix(vec3(.89,.976,1.115),vec3(1.),smoothstep(.025,.39,luma(c)));
   c+=.14*max(mid-.53,vec3(0.))+.127*max(farLight-.34,vec3(0.));
   c+=clamp(c-blur,vec3(-.045),vec3(.04))*.085;
   c=max(vec3(.0),c*1.079-.0018);
   float y=luma(c);
-  c=mix(vec3(y),c,1.012);
+  c=mix(vec3(y),c,.935);
   c=clamp(c,vec3(0.),vec3(64.));
   vec3 high=max(vec3(0.),c-.58);
   c=min(c,vec3(.58))+.42*(1.-exp(-high*2.38));
   c=mix(c,vec3(luma(c)),.085*smoothstep(.5,1.,y));
-  c*=1.-.44*dot(coord-.5,coord-.5);
+  c*=1.-.34*dot(coord-.5,coord-.5);
   gl_FragColor=vec4(max(vec3(0.),c),1.);
   #include <colorspace_fragment>
   gl_FragColor.rgb+=(rand(gl_FragCoord.yx)-.5)*.011;

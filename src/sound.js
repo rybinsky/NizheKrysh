@@ -60,8 +60,12 @@ export function audioToggle() {
   out.gain.setTargetAtTime(mode ? 0.37 : 0, ctx.currentTime, 0.05);
   return mode;
 }
-export function hum(speed, run, wet = 0, road = false) {
-  foam.gain.setTargetAtTime(run && !road ? Math.min(2.3, Math.abs(speed) * 0.2) : 0, ctx.currentTime, 0.24);
+export function hum(speed, run, wet = 0, road = false, spill = 0) {
+  foam.gain.setTargetAtTime(
+    Math.max(spill, run && !road ? Math.min(2.3, Math.abs(speed) * 0.2) : 0),
+    ctx.currentTime,
+    0.24,
+  );
   rain.gain.setTargetAtTime(wet * 0.23, ctx.currentTime, 0.16);
   drive.gain.setTargetAtTime(run ? 0.045 + Math.abs(speed) * 0.008 : 0, ctx.currentTime, 0.06);
   motor.frequency.setTargetAtTime(

@@ -12,7 +12,7 @@ import { clamp, delta } from './route.js';
 
 const Q = () => new T.Quaternion();
 export function survivor(scene, geo) {
-  const { root, body, joints: j, move } = actor(scene);
+  const { root, body, joints: j, move, lookAt } = actor(scene);
   root.name = 'Каскад 07';
   const bag = pack(root);
   j.Spine2.attach(bag);
@@ -92,6 +92,7 @@ export function survivor(scene, geo) {
   let strafe = 0,
     lead = 1,
     heading = null,
+    bank = 0,
     rise = 0,
     air = 0;
   return (p, t, dt, fight, ships, reach) => {
@@ -100,16 +101,26 @@ export function survivor(scene, geo) {
     bag.visible = !p.inCar;
     if (p.inCar && scene.userData.seatDriver) {
       heading = null;
+      bank = 0;
       root.visible = true;
       shadow.visible = gear.visible = false;
       scene.userData.seatDriver(root, body, j, move, dt);
       return;
     }
     root.visible = boat ? !!skiff && !ships.chase.deck : p.third && reach > 0.75;
-    shadow.visible = !boat && p.grounded && !p.transition && root.visible;
-    shadow.position.set(p.x, p.y + 0.017, p.z);
+    // Keep the contact shadow on its support during jumps. Immediately
+    // hiding it on takeoff makes even a small step look like levitation.
+    const surfaceY = p.grounded ? p.y : geo?.floor(p.x, p.z, p.y + 0.01, 0.01);
+    const gap = p.y - surfaceY;
+    shadow.visible = !boat && !p.swimming && !p.transition && root.visible && gap < 1.65;
+    if (shadow.visible) {
+      shadow.position.set(p.x, surfaceY + 0.017, p.z);
+      shadow.material.opacity = 0.72 * (1 - T.MathUtils.smoothstep(gap, 0, 1.65));
+      shadow.scale.setScalar(1 + 0.22 * gap);
+    }
     if (!root.visible) {
       heading = null;
+      bank = 0;
       return;
     }
     const swim = p.swimming && !p.transition,
@@ -131,10 +142,14 @@ export function survivor(scene, geo) {
       !climb &&
       step > 0.22;
     const target = p.roll ? p.roll.yaw : free ? Math.atan2(p.vx, -p.vz) : p.yaw;
-    heading =
-      heading === null
-        ? target
-        : heading + delta(target - heading) * (1 - Math.exp(-dt * (p.roll ? 29 : gun ? 28 : 13)));
+    if (heading === null) heading = target;
+    const turn = delta(target - heading) * (1 - Math.exp(-dt * (p.roll ? 29 : gun && !free ? 28 : 13)));
+    heading = delta(heading + turn);
+    // The hips bank into a curve, the gaze leads the shoulders. Use angular
+    // speed in the running frame so rotating the camera in place stays level.
+    const running = free && p.grounded && !p.roll && !boat && !swim;
+    const lean = running ? clamp((turn * step * 0.033) / Math.max(0.001, dt), -0.145, 0.145) : 0;
+    bank += (lean - bank) * (1 - Math.exp(-dt * 10));
     rise += ((!p.grounded && !swim && !boat && !climb ? 1 : 0) - rise) * (1 - Math.exp(-dt * 12));
     air += ((swim ? 1 : 0) - air) * (1 - Math.exp(-dt * 9));
     bag.position.copy(dryPack).addScaledVector(wetOffset, air);
@@ -144,12 +159,12 @@ export function survivor(scene, geo) {
     root.position.set(p.x, p.y + p.offset - 0.105 * tuck, p.z);
     root.rotation.set(0, -heading, 0);
     body.position.set(0, 0, 0);
-    body.rotation.set(0, 0, 0);
+    body.rotation.set(0, 0, running ? -bank : 0);
     if (skiff) {
       root.position.copy(boat.mesh.localToWorld(v(0.064, -0.46, 1.317)));
       root.quaternion.copy(boat.mesh.quaternion);
     }
-    const stride = move(dt, boat || swim || climb || p.roll ? 0 : step);
+    const stride = move(dt, boat || swim || climb || p.roll ? 0 : step, 0, p.stepPhase);
     if (!boat && !swim && !climb) travel(p, stride, rise, held === 'fists' && !fight.swing);
     if (p.roll) {
       gear.visible = false;
@@ -217,6 +232,9 @@ export function survivor(scene, geo) {
           );
       }
     }
+    const leadAngle = delta(heading - target);
+    if (running && Math.abs(leadAngle) > 0.04)
+      lookAt(leadAngle, p.pitch, 0.65 * T.MathUtils.smoothstep(Math.abs(leadAngle), 0.04, 0.55));
     j.Head.rotateX(-clamp(p.pitch, -0.66, 0.61) * 0.53);
     j.Spine2.rotateX(-p.pitch * aim * 0.5);
     if (!boat && !swim && !climb && !gun) transfer(root, j, motion);
@@ -262,7 +280,7 @@ export function survivor(scene, geo) {
         ['Left', -1],
         ['Right', 1],
       ]) {
-        const phase = Math.sin(p.stepPhase * 2.5) * s * Math.min(step, 1);
+        const phase = Math.sin(p.stepPhase) * s * Math.min(step, 1);
         point(j[side + 'UpLeg'], j[side + 'Leg'], v(s * 0.21, -0.59 + 0.21 * phase, -0.87), p.duck);
         point(j[side + 'Leg'], j[side + 'Foot'], v(0, -0.62 - 0.12 * phase, 0.84 - 0.37 * phase), p.duck);
         point(j[side + 'Foot'], j[s > 0 ? 'rToes' : 'lToes'], v(s * 0.05, -0.23, -1), p.duck);

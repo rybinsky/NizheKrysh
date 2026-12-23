@@ -1,9 +1,11 @@
+import { worldLimit, harbourLimit } from './bounds.js';
 import { distance, opened, goal, sites, course, delta, clamp } from './route.js';
 // Lazy visibility graph. Expand static obstructions by the turning radius of
 // the bow. The helmsman can clear each corner without precisely grazing it.
 function obstacles(rects, b) {
+  const edge = b.openWater ? worldLimit : harbourLimit;
   return rects.filter(
-    (o) => !o.float && !(o.gate && opened(b)) && Math.abs(o.x) < 121 && Math.abs(o.z) < 121,
+    (o) => !o.float && !(o.gate && opened(b)) && Math.abs(o.x) < edge && Math.abs(o.z) < edge,
   );
 }
 function visible(a, b, blocks, margin = 4.75) {
@@ -32,6 +34,7 @@ function visible(a, b, blocks, margin = 4.75) {
 }
 export function plotRoute(b, rects, target = sites[goal(b)], margin = 4.75) {
   const blocks = obstacles(rects, b);
+  const limit = (b.openWater ? worldLimit : harbourLimit) - 10;
   if (visible(b, target, blocks, margin)) return [target];
   const pts = [b, target];
   for (const o of blocks)
@@ -39,7 +42,7 @@ export function plotRoute(b, rects, target = sites[goal(b)], margin = 4.75) {
       for (const dz of [-1, 1]) {
         const x = o.x + dx * (o.w / 2 + margin + 1.9),
           z = o.z + dz * (o.d / 2 + margin + 1.9);
-        if (Math.max(Math.abs(x), Math.abs(z)) > 111) continue;
+        if (Math.max(Math.abs(x), Math.abs(z)) > limit) continue;
         if (
           !blocks.some(
             (m) => Math.abs(x - m.x) < m.w / 2 + margin + 0.25 && Math.abs(z - m.z) < m.d / 2 + margin + 0.25,

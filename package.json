@@ -1,0 +1,16 @@
+{
+  "name": "nizhe-krysh",
+  "version": "0.7.0",
+  "description": "Ниже крыш. Последняя переправа",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.js",
+    "mac": "bash mac/build.sh"
+  },
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.180.0"
+  },
+  "private": true
+}

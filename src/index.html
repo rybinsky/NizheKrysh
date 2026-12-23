@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Ниже крыш • Последняя переправа</title>
+<style>/*CSS*/</style></head>
+<body>
+<canvas id="world"></canvas>
+<div id="hud" hidden>
+ <div id="shade"></div>
+ <div id="orders"><small id="chapter"></small><strong id="task"></strong><div id="bag"></div></div>
+ <div id="tape"></div><div id="marker"><span></span><b></b></div>
+ <div id="telemetry"><canvas id="radar" width="320" height="320"></canvas><div id="speed"></div></div>
+ <div id="hint"></div>
+ <button id="pause" title="Пауза (Esc)" aria-label="Пауза">Ⅱ</button>
+ <div id="notice"></div><button id="interact" hidden></button>
+</div>
+<img hidden id="phoneArt" class="art" src="@call" alt="">
+<div id="screen" hidden></div>
+<div id="home">
+ <img class="art" src="@city" alt="">
+ <div class="veil"></div>
+ <header><svg width="44" height="32" viewBox="0 0 44 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 17 22 3l20 14M2 21q5 -4 10 0t10 0t10 0t10 0M2 27q5 -4 10 0t10 0t10 0t10 0"/></svg> Каскадское водохранилище</header>
+ <div class="title">
+ <div class="sub">Выживание　 /　 Последняя переправа</div><h1>Ниже<br>крыш</h1>
+ <p>После прорыва дамбы на рынке застряли 23 человека.<br>Обустраивай лагерь, спасай людей и открой путь буксиру.</p>
+ <div class="modes"><button class="primary" id="continue" hidden>Продолжить</button><button class="primary" id="survive">Начать выживание</button><button id="help">Управление</button></div>
+ <div class="legacy"><button id="start">История «Первый звонок»</button><button id="checkpoint">С этапа «К станции»</button></div>
+ </div>
+ <footer>Каскад　 /　 0.7</footer>
+</div>
+<div id="voyage" hidden>
+ <div id="blood"></div><div id="mission"><small id="district"></small><strong id="objective"></strong><div id="detail"></div><div id="progress"></div></div>
+ <div id="status"></div><div id="clock"></div><div id="bearing"></div><div id="alarm"></div>
+ <nav id="quick">
+ <button id="showJournal" title="План эвакуации (J)" aria-label="Журнал"><svg viewBox="0 0 24 24"><path d="M6 3H20V21H6Z M3 7H8 M3 12H8 M3 17H8 M11 8H17 M11 12H17"/></svg><span>Журнал</span><kbd>J</kbd></button>
+ <button id="showCamp" title="Рецепты и стройка (K)" aria-label="Мастерская"><svg viewBox="0 0 24 24"><path d="M3 20L13 10 M11 5L15 2L22 9L18 13Z M3 4L8 9 M13 14L20 21"/></svg><span>Создать</span><kbd>K</kbd></button>
+ <button id="showMap" title="Карта (M)" aria-label="Карта"><svg viewBox="0 0 24 24"><path d="M3 5 9 3 15 5 21 3V19L15 21 9 19 3 21Z M9 3V19 M15 5V21"/></svg><span>Карта</span><kbd>M</kbd></button>
+ <button id="showBag" title="Рюкзак (I)" aria-label="Рюкзак"><svg viewBox="0 0 24 24"><path d="M5 19V10Q5 5 10 5H14Q19 5 19 10V19Q19 21 17 21H7Q5 21 5 19Z M9 5V4Q9 2 12 2T15 4V5 M8 21V14H16V21 M8 10H16"/></svg><span>Рюкзак</span><kbd>I</kbd></button>
+ <button id="showPause" title="Пауза (P)" aria-label="Пауза"><svg viewBox="0 0 24 24"><path d="M8 4V20 M16 4V20" stroke-width="3"/></svg><span>Пауза</span><kbd>P</kbd></button>
+ <span class="cursorKey">Удерживай ⌥ Alt для курсора</span></nav>
+ <div id="contacts"></div><div id="direction" hidden></div><div id="aim"><i></i><i></i><i></i><i></i><b></b></div><div id="target"></div><canvas id="locator" width="340" height="340"></canvas>
+ <div id="condition"><div><svg viewBox="0 0 20 20"><path d="M7 2H13V7H18V13H13V18H7V13H2V7H7Z"/></svg><span><b id="health"></b></span><output id="hp"></output></div><div><svg viewBox="0 0 20 20"><path d="M10 1H16L11 8H17L6 20 9 12H4Z"/></svg><span><b id="power"></b></span><output id="energy"></output></div><div id="hydrationLine"><svg viewBox="0 0 20 20"><path d="M10 1 Q16 9 16 12 A6 6 0 0 1 4 12 Q4 9 10 1Z"/></svg><span><b id="waterGauge"></b></span><output id="hydration"></output></div></div>
+ <div id="damage"></div><div id="reach"></div><div id="reloadBar" hidden><b></b></div>
+ <div id="strip"><nav id="belt" aria-label="Быстрая смена оружия"></nav><div class="swap">1–5  /  колесо　 сменить оружие</div></div>
+ <div id="action"></div><div id="hintline"></div><div id="supplies"><small id="loadout"></small><strong id="weapon"></strong><div id="rounds"></div><div id="wear" hidden><b></b></div><div id="satchel"></div></div>
+</div>
+<div id="dialog" hidden></div>
+<img hidden id="horizon" alt="" src="@horizon">
+<img hidden id="facade" alt="" src="@facade">
+<img hidden id="cabin" src="@cabin" alt="">
+<img hidden id="birch" alt="" src="@birch">
+<img hidden id="surfaces" alt="" src="@surfaces">
+<img hidden id="interior" alt="" src="@interior">
+<img hidden id="locals" alt="" src="@locals">
+<img hidden id="crew" alt="" src="@crew">
+<img hidden id="field" alt="" src="@field">
+@people<script>/*GAME*/</script>
+</body></html>

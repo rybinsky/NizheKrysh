@@ -1,0 +1,488 @@
+import { stroke, axeAngles } from './combatMotion.js';
+import { swimPose } from './swim.js';
+import * as T from 'three';
+
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { delta } from './route.js';
+import { group, box, rod, batch } from './model.js';
+import { surface, halo } from './textures.js';
+import { pistol, hatchet } from './combatArt.js';
+import { residents } from './residents.js';
+import { dress } from './outfits.js';
+const Q = () => new T.Quaternion();
+const { smoothstep, clamp } = T.MathUtils;
+const X = new T.Vector3(1, 0, 0),
+  Y = new T.Vector3(0, 1, 0),
+  Z = new T.Vector3(0, 0, 1);
+const parentFrame = Q(),
+  shift = Q(),
+  axis = new T.Vector3();
+const toward = (a, b, dt, rate) => a + (b - a) * (1 - Math.exp(-dt * rate));
+// The rigs use different local axes for spine, eyes and collar. Express
+// posture corrections in the actor's frame instead of rotating local X or Z.
+function adjust(root, bone, direction, angle) {
+  if (Math.abs(angle) < 0.0001) return;
+  bone.parent.getWorldQuaternion(parentFrame).invert();
+  axis.copy(direction).applyQuaternion(root.quaternion).applyQuaternion(parentFrame).normalize();
+  bone.quaternion.premultiply(shift.setFromAxisAngle(axis, angle));
+}
+function envelope(t, wait, up, hold, down) {
+  return smoothstep(t, wait, wait + up) * (1 - smoothstep(t, wait + up + hold, wait + up + hold + down));
+}
+// Let the collar travel with each strike while the neck stabilises the gaze.
+// Splitting the twist leaves the feet planted even on a hard miss.
+export function transfer(root, j, m) {
+  if (!m.guard && !m.turn) return;
+  const { turn, lean, side, drive, cock, follow } = m;
+  adjust(root, j.Spine, Y, 0.37 * turn);
+  adjust(root, j.Spine1, Y, 0.39 * turn);
+  adjust(root, j.Spine2, Y, 0.24 * turn);
+  adjust(root, j.Spine, X, 0.64 * lean);
+  adjust(root, j.Spine1, X, 0.36 * lean);
+  adjust(root, j.Spine1, Z, side * (0.065 * drive - 0.057 * cock + 0.087 * follow));
+  const collar = side > 0 ? j.rCollar : j.lCollar;
+  if (collar) adjust(root, collar, Y, side * (0.22 * drive - 0.14 * cock));
+  adjust(root, j.Neck, Y, -0.36 * turn);
+  adjust(root, j.Head, Y, -0.51 * turn);
+  adjust(root, j.Head, X, -0.65 * lean);
+}
+function flinch(root, j, weight, s) {
+  if (weight < 0.003) return;
+  adjust(root, j.Spine, X, 0.17 * weight);
+  adjust(root, j.Spine1, Y, -0.24 * s * weight);
+  adjust(root, j.Spine2, Z, 0.13 * s * weight);
+  adjust(root, j.Neck, X, 0.115 * weight);
+  adjust(root, j.Head, Y, -0.17 * s * weight);
+}
+let people;
+function bones(root) {
+  const keys = {};
+  root.traverse((o) => {
+    if (o.isBone) keys[o.name] = o;
+  });
+  const names = {
+    Hips: 'hip',
+    Spine: 'abdomen',
+    Spine1: 'abdomen2',
+    Spine2: 'chest',
+    Head: 'head',
+    Neck: 'neck',
+  };
+  for (const [side, k] of [
+    ['Left', 'l'],
+    ['Right', 'r'],
+  ])
+    for (const [name, key] of Object.entries({
+      Arm: 'Shldr',
+      ForeArm: 'ForeArm',
+      Hand: 'Hand',
+      UpLeg: 'Thigh',
+      Leg: 'Shin',
+      Foot: 'Foot',
+      HandMiddle1: 'Mid1',
+    }))
+      names[side + name] = k + key;
+  for (const [key, name] of Object.entries(names)) keys[key] = keys[name];
+  return keys;
+}
+export async function loadActors() {
+  const data = (id) => {
+    const raw = atob(document.getElementById(id).textContent.trim());
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes.buffer;
+  };
+  people = await residents(data);
+}
+export function actor(scene, female = false, i = 0, hostile = false, hero = true) {
+  const model = people[Number(female)];
+  const root = group(scene),
+    body = clone(model.root),
+    joints = bones(body);
+  root.add(body);
+  dress(body, joints, i, female, hostile, hero);
+  if (!hero) body.scale.set(0.96 + 0.041 * (i % 4), 0.956 + (i % 5) * 0.016, 0.97 + 0.033 * (i % 3));
+  body.traverse((o) => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    o.castShadow = o.receiveShadow = true;
+  });
+  const rest = [];
+  for (const name of [
+    'Hips',
+    'Spine',
+    'Spine1',
+    'Spine2',
+    'LeftUpLeg',
+    'LeftLeg',
+    'RightUpLeg',
+    'RightLeg',
+    'LeftFoot',
+    'RightFoot',
+  ]) {
+    rest.push([joints[name], joints[name].quaternion.clone()]);
+  }
+  const pelvis = joints.Hips.position.clone(),
+    mixer = new T.AnimationMixer(body);
+  const actions = {};
+  for (const a of model.clips) {
+    const act = mixer.clipAction(a).play();
+    act.time = (i * 0.367) % a.duration;
+    act.weight = a.name === 'Idle' ? 1 : 0;
+    actions[a.name] = act;
+  }
+  const lids = ['Head', 'eyelash'].map((name) => body.getObjectByName(name));
+  const eyes = ['eye_l', 'eye_r'].map((name) => {
+    const eye = body.getObjectByName(name);
+    return { eye, base: eye.quaternion.clone(), center: eye.position.clone() };
+  });
+  const civil = !hero && !hostile;
+  const breathRate = 1.42 + (i % 7) * 0.078;
+  const feet = new T.Vector3(),
+    swing = [0, 0];
+  let previousSpeed = 0,
+    inertialLean = 0;
+  // Bind-pose forward in the head frame, independent of the inherited idle
+  // rotation. A moving character can turn its eyes before its shoulders.
+  const straight = new T.Vector3(0, 0, -1).applyQuaternion(joints.Head.getWorldQuaternion(Q()).invert());
+  function lookAt(yaw, pitch, focus) {
+    const front = axis
+      .copy(straight)
+      .applyQuaternion(joints.Head.getWorldQuaternion(parentFrame))
+      .applyQuaternion(shift.copy(root.quaternion).invert());
+    const h = delta(yaw - Math.atan2(-front.x, -front.z));
+    const v = pitch - Math.asin(clamp(front.y, -1, 1));
+    const yawPart = clamp(h, -0.92, 0.92) * focus,
+      pitchPart = clamp(v, -0.54, 0.42) * focus;
+    adjust(root, joints.Neck, Y, yawPart * 0.33);
+    adjust(root, joints.Neck, X, pitchPart * 0.28);
+    adjust(root, joints.Head, Y, yawPart * 0.67);
+    adjust(root, joints.Head, X, pitchPart * 0.72);
+  }
+  function move(dt, speed, closed = 0) {
+    const turn = 1 - Math.exp(-dt * 10),
+      running = T.MathUtils.smoothstep(speed, 1.85, 3.72);
+    const walk = Math.min(1, speed / 0.65) * (1 - running);
+    actions.Walk.weight += (walk - actions.Walk.weight) * turn;
+    actions.Run.weight += (running - actions.Run.weight) * turn;
+    actions.Idle.weight = 1 - actions.Walk.weight - actions.Run.weight;
+    // Both source clips start as the right foot passes underneath. Align
+    // cycles while they cross-fade to avoid opposing footfalls cancelling.
+    const wt = actions.Walk.getClip().duration,
+      rt = actions.Run.getClip().duration;
+    const cadence = T.MathUtils.lerp(
+      clamp(speed / 1.52, 0.42, 1.49) / wt,
+      clamp(speed / 4, 0.6, 1.31) / rt,
+      running,
+    );
+    actions.Walk.timeScale = cadence * wt;
+    actions.Run.timeScale = cadence * rt;
+    actions.Run.time = (actions.Walk.time / wt) * rt;
+
+    mixer.update(dt);
+    const t = mixer.time + i * 1.637;
+    const beat = t % (3.1 + (i % 6) * 0.39);
+    const shut = Math.max(
+      closed,
+      T.MathUtils.smoothstep(beat, 0, 0.072) * (1 - T.MathUtils.smoothstep(beat, 0.086, 0.207)),
+    );
+    for (const lid of lids) lid.morphTargetInfluences[0] = 0.147 + 0.853 * shut;
+    // Hold a fixation, glance briefly elsewhere and settle. Vary timing
+    // between actors rather than cycling both eyes continuously.
+    const glance = envelope(t % (2.4 + (i % 5) * 0.23), 0.43, 0.053, 0.31, 0.088);
+    for (const { eye, base, center } of eyes) {
+      eye.quaternion.copy(base);
+      adjust(root, eye, Y, 0.056 * glance * Math.cos(i * 6.85 + t * 0.8) * (1 - shut));
+      adjust(root, eye, X, -0.025 * glance * (1 - shut));
+      eye.position.copy(center);
+      eye.translateZ(0.003 * shut);
+    }
+    // Blend the crouched combat idle into an upright stance. Posture and
+    // breathing remain independent from heading and planted feet.
+    const relax = actions.Idle.weight * (hostile ? 0.37 : hero ? 0.61 : 0.87);
+    for (const [bone, rotation] of rest) bone.quaternion.slerp(rotation, relax);
+    joints.Hips.position.lerp(pelvis, relax);
+    const still = relax * (1 - closed);
+    const inhale = Math.sin(t * breathRate + 0.18 * Math.sin(0.84 * t));
+    const weight = Math.tanh(2.6 * Math.sin(t * 0.82 + 0.26 * Math.sin(t * 0.69))) * still;
+    const stride = actions.Walk.weight + actions.Run.weight;
+    const runningWeight = actions.Run.weight;
+    const impulse = clamp((speed - previousSpeed) / Math.max(0.01, dt), -7, 7);
+    previousSpeed = speed;
+    inertialLean = toward(inertialLean, impulse * 0.015, dt, 6);
+    adjust(root, joints.Spine, X, (-inertialLean - 0.038 * runningWeight) * (1 - closed));
+    adjust(root, joints.Spine2, X, 0.015 * inhale * still);
+    adjust(root, joints.Spine1, Z, -0.048 * weight);
+    adjust(root, joints.Spine, Y, 0.052 * weight);
+    // Small transfer of weight with each pause. Re-aim the thighs to
+    // compensate at the ankles so boots do not slide sideways.
+    if (civil && Math.abs(weight) > 0.001) {
+      const lateral = 0.026 * weight;
+      joints.Hips.position.x -= lateral;
+      for (const side of ['Left', 'Right']) {
+        const thigh = joints[side + 'UpLeg'],
+          shin = joints[side + 'Leg'];
+        const leg = shin
+          .getWorldPosition(feet)
+          .sub(thigh.getWorldPosition(axis))
+          .applyQuaternion(shift.copy(root.quaternion).invert());
+        leg.x -= lateral;
+        direct(root, thigh, shin, leg, 0.52);
+      }
+    }
+    if (!civil) joints.Head.rotateX(0.044 * relax);
+    for (const side of ['Left', 'Right']) {
+      const sign = side === 'Left' ? -1 : 1,
+        index = sign === 1 ? 1 : 0;
+      const upper = joints[side + 'Arm'],
+        lower = joints[side + 'ForeArm'],
+        hand = joints[side + 'Hand'];
+      // The opposite leg drives the arm; measuring each foot instead of
+      // using a second clock keeps stride, start and stop in phase.
+      const back = root.worldToLocal(joints[side + 'Foot'].getWorldPosition(feet)).z;
+      swing[index] = toward(swing[index], -clamp((back - 0.025) / 0.34, -1, 1) * stride, dt, 17);
+      const reach = swing[index] * (0.43 + 0.23 * runningWeight);
+      const loosen = still * (0.033 * Math.sin(t * 1.91 + sign) + 0.024 * sign * inhale);
+      // Leave the captured runner's elbow path mostly intact at speed.
+      const weightArm = (civil ? 0.87 : hostile ? 0.5 : 0.73) * (1 - 0.68 * runningWeight);
+      const strength = clamp(relax * 1.09 + stride * weightArm, 0, 1);
+      const width = (civil ? 0.315 : 0.31) + loosen + 0.066 * runningWeight;
+      const bias = still * sign * ((i % 3) - 1) * 0.089;
+      direct(root, upper, lower, new T.Vector3(sign * width, -1, 0.11 + reach + loosen + bias), strength);
+      direct(
+        root,
+        lower,
+        hand,
+        new T.Vector3(
+          -sign * (0.05 + 0.12 * runningWeight),
+          -0.96 + 0.55 * runningWeight,
+          -0.32 + reach - 0.61 * runningWeight + 0.069 * weight * sign + loosen + bias,
+        ),
+        strength,
+      );
+      direct(
+        root,
+        hand,
+        joints[side + 'HandMiddle1'],
+        new T.Vector3(-sign * 0.16, -1 + 0.59 * runningWeight, -0.21 + reach - 0.71 * runningWeight + bias),
+        strength,
+      );
+    }
+    return actions.Run.time / rt;
+  }
+  return { root, body, joints, move, lookAt };
+}
+function direct(root, bone, child, to, opacity) {
+  if (!child || opacity < 0.003) return;
+  const line = axis.copy(child.position).normalize().applyQuaternion(bone.quaternion);
+  bone.parent.getWorldQuaternion(parentFrame).invert();
+  to.normalize().applyQuaternion(root.quaternion).applyQuaternion(parentFrame).normalize();
+  shift.setFromUnitVectors(line, to).multiply(bone.quaternion);
+  bone.quaternion.slerp(shift, opacity);
+}
+export function inhabitant(scene, i, worker = false) {
+  const { root, body, joints, move, lookAt } = actor(scene, !worker, i, false, false);
+  let last = 0,
+    guard = 0,
+    attention = 0,
+    yaw = 0,
+    pitch = 0,
+    contact = 0,
+    since = 0;
+  const expression = body.getObjectByName('Head').morphTargetInfluences;
+  const glancePeriod = 5.1 + 0.42 * (i % 6),
+    dominant = i % 3 === 1 ? -1 : 1;
+  return {
+    root,
+    animate(t, speed, alarm, player, fallen = 0, stun = 0, hitSide = 1) {
+      const dt = Math.min(0.08, Math.max(0, t - last));
+      last = t;
+      const hurt = clamp(stun / 0.34, 0, 1);
+      move(dt, speed, Math.max(fallen, smoothstep(hurt, 0.55, 0.86)));
+      guard = toward(guard, alarm ? 1 : 0, dt, alarm ? 12 : 5);
+      const dx = player ? root.position.x - player.x : 0,
+        dz = player ? root.position.z - player.z : 0;
+      const d = Math.hypot(dx, dz);
+      const relative = delta(Math.atan2(dx, dz) - root.rotation.y);
+      const near =
+        player &&
+        Math.abs(root.position.y - player.y) < 1.65 &&
+        d < 4.1 &&
+        Math.abs(relative) < 1.49 &&
+        !alarm;
+      attention = toward(attention, near ? 1 : 0, dt, near ? 10 : 3.8);
+      since += dt;
+      if (near) contact += dt;
+      else if (attention < 0.12) contact = 0;
+      const calm = (1 - guard) * (1 - fallen);
+      const phase = (since + i * 2.43) % glancePeriod;
+      const glance = envelope(phase, 0.42, 0.38, 0.99, 0.57) * (1 - attention);
+      const nod = envelope(contact, 0.18, 0.18, 0.045, 0.29);
+      const tilt = near
+        ? Math.atan2(
+            player.y + 1.61 - 0.46 * (player.duck || 0) - root.position.y - 1.68 * body.scale.y,
+            Math.max(0.35, d),
+          )
+        : 0;
+      yaw = toward(yaw, near ? clamp(relative, -0.96, 0.96) : 0.37 * dominant * glance, dt, near ? 12 : 5);
+      pitch = toward(pitch, tilt - 0.098 * nod - 0.082 * glance, dt, 8);
+      adjust(root, joints.Spine1, X, -0.21 * guard);
+      adjust(root, joints.Spine2, Y, yaw * 0.23 * calm);
+      adjust(root, joints.Head, Z, 0.038 * Math.sin(t * 1.12 + i) * calm);
+      lookAt(yaw, pitch, calm * 0.94);
+      adjust(root, joints.Head, X, -0.23 * guard - 0.22 * fallen);
+      flinch(root, joints, hurt, hitSide || 1);
+      // A single greeting on approach. Rest between gestures and alternate
+      // the presenting hand while keeping the other elbow loose.
+      const still = 1 - smoothstep(speed, 0.09, 1.12);
+      const greet = envelope(contact, 0.39 + 0.08 * (i % 3), 0.39, 0.26, 0.58);
+      expression[1] = calm * attention * (0.13 + 0.67 * greet + 0.12 * Math.sin(0.94 * t + i));
+      expression[2] = guard * (1 - fallen);
+      const wave = i % 3 === 0,
+        invite = i % 3 === 1;
+      const explain = envelope(contact % (6.1 + (i % 4) * 0.76), 3.68, 0.48, 0.49, 0.72);
+      const settle = envelope(phase, 2.8, 0.45, 0.52, 0.58) * (1 - attention) * still;
+      for (const side of ['Left', 'Right']) {
+        const sign = side === 'Left' ? -1 : 1;
+        const upper = joints[side + 'Arm'],
+          lower = joints[side + 'ForeArm'],
+          hand = joints[side + 'Hand'];
+        const gesture = sign === dominant ? greet : explain;
+        const reach = calm * still * attention * gesture;
+        const tuck = calm * settle * (sign === dominant ? 0.71 : 0);
+        const lift = guard * (1 - fallen);
+        const amount = clamp(lift + reach + tuck, 0, 1);
+        if (amount < 0.004) continue;
+        const open = sign === dominant && invite ? 0.45 : 0;
+        const raise = sign === dominant && wave ? 0.63 : 0;
+        direct(
+          root,
+          upper,
+          lower,
+          new T.Vector3(
+            sign * (0.36 + 0.23 * lift + open),
+            -0.94 + 0.22 * lift,
+            -0.52 - 0.66 * lift + 0.51 * tuck,
+          ),
+          amount,
+        );
+        direct(
+          root,
+          lower,
+          hand,
+          new T.Vector3(
+            -sign * (0.49 + 0.4 * tuck - open),
+            0.34 + lift + 0.55 * tuck + raise,
+            -0.92 + 0.86 * lift + 0.37 * tuck + 0.58 * raise,
+          ),
+          amount,
+        );
+        direct(
+          root,
+          hand,
+          joints[side + 'HandMiddle1'],
+          new T.Vector3(-sign * 0.39, 0.09 + lift + raise, -1 + lift + 0.43 * raise),
+          amount,
+        );
+      }
+    },
+  };
+}
+export function raiders(scene) {
+  let id = 0;
+  return (gun) => {
+    const { root, joints, move, body } = actor(scene, id === 5, id++, true, false);
+    const gear = group(root);
+    const metal = surface(2, 0x828785),
+      wood = surface(3),
+      dark = surface(2, 0x484849);
+    if (gun) pistol(gear, metal, wood, dark, metal);
+    else hatchet(gear, metal, wood, dark, metal);
+    batch(gear);
+    const muzzle = group(gear, 0, 0.083, -0.26),
+      flash = halo(muzzle, 0, 0, 0, 1.1, 0xff8637, 0.94);
+    const hand = new T.Vector3(),
+      dir = new T.Vector3(),
+      cur = new T.Vector3();
+    function aimAt(bone, child, v, weight) {
+      if (!weight) return;
+      bone.getWorldPosition(cur);
+      child.getWorldPosition(dir).sub(cur).normalize();
+      const parent = bone.parent.getWorldQuaternion(Q());
+      const align = Q().setFromUnitVectors(dir, v.normalize().applyQuaternion(root.quaternion));
+      bone.quaternion.slerp(
+        parent.clone().invert().multiply(align).multiply(parent).multiply(bone.quaternion),
+        weight,
+      );
+    }
+    let lift = 0,
+      flinchWeight = 0;
+    function pose(b, t, dt, moving, swim) {
+      const fall = Math.min(1, b.fall * 1.67);
+      root.position.set(b.x, b.y + 0.08 * fall, b.z);
+      root.rotation.y += delta(b.yaw - root.rotation.y) * (dt ? 1 - Math.exp(-dt * 12) : 1);
+      root.rotation.x = fall * 1.48;
+      if (!root.visible) return;
+      body.position.set(0, 0, 0);
+      body.rotation.set(0, 0, 0);
+      flinchWeight = toward(flinchWeight, b.stun > 0 ? Math.min(1, b.stun * 9) : 0, dt, b.stun ? 34 : 13);
+      move(dt, !swim && moving ? (b.alert ? 3.28 : 1.04) : 0, Math.max(fall, flinchWeight * 0.83));
+      const attack = b.swing / 0.39;
+      lift += ((b.windup || attack ? 1 : b.alert && gun ? 0.77 : 0) - lift) * (1 - Math.exp(-dt * 11));
+      const phase = b.windup > 0 ? 0.53 * (1 - b.windup / 0.54) : 1 - 0.47 * attack;
+      const m = stroke(true, 1 - phase);
+      if (swim) swimPose(root, body, joints, moving ? 1.94 : 0, t * 5.2 + b.id);
+      else {
+        if (!gun) transfer(root, joints, m);
+        flinch(root, joints, flinchWeight, b.hitSide || 1);
+        if (gun) {
+          aimAt(
+            joints.RightArm,
+            joints.RightForeArm,
+            new T.Vector3(0.23, -0.91 + lift * 0.82, -0.17 - lift),
+            0.93,
+          );
+          aimAt(
+            joints.RightForeArm,
+            joints.RightHand,
+            new T.Vector3(-0.31, -0.77 + lift * 1.09, -0.54),
+            0.98,
+          );
+          aimAt(joints.LeftArm, joints.LeftForeArm, new T.Vector3(-0.21, -0.7, -0.78), lift);
+          aimAt(joints.LeftForeArm, joints.LeftHand, new T.Vector3(0.84, 0.37, -0.61), lift);
+        } else {
+          const { reach: r, cock: c, follow: f } = m;
+          aimAt(
+            joints.RightArm,
+            joints.RightForeArm,
+            new T.Vector3(
+              0.41 + 0.57 * c - 0.64 * r - 0.95 * f,
+              -0.94 + 0.84 * c + 0.95 * r + 0.42 * f,
+              -0.15 - 0.58 * c - 0.93 * r - 0.43 * f,
+            ),
+            0.96,
+          );
+          aimAt(
+            joints.RightForeArm,
+            joints.RightHand,
+            new T.Vector3(
+              0.03 - 0.21 * c - 0.24 * r - 0.65 * f,
+              -0.68 + 1.77 * c + 0.7 * r + 0.23 * f,
+              -0.45 + 0.58 * c - 0.73 * r - 0.41 * f,
+            ),
+            0.99,
+          );
+          aimAt(joints.LeftArm, joints.LeftForeArm, new T.Vector3(-0.6, -0.73, -0.55), m.guard);
+          aimAt(joints.LeftForeArm, joints.LeftHand, new T.Vector3(0.53, 0.39, -0.67), m.guard);
+        }
+      }
+      joints.RightHand.getWorldPosition(hand);
+      gear.position.copy(root.worldToLocal(hand)).add(new T.Vector3(0, -0.012, -0.062));
+      if (gun) gear.rotation.set(-1.1 + lift * 1.14 + 0.16 * attack ** 3, 0, -0.15);
+      else gear.rotation.set(...axeAngles(m), 'YXZ');
+      gear.visible = !swim;
+      flash.visible = gun && attack > 0.77;
+    }
+    return { root, muzzle, pose };
+  };
+}

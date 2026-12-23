@@ -1,0 +1,102 @@
+import * as T from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { group, box, cyl, mesh, batch, canvas, weather, rod, ring } from './model.js';
+import { wire, surface, photo } from './textures.js';
+
+// Canvas rescue pack. Mesh is authored in metres in the bind pose.
+export function pack(root) {
+  const g = group(root, 0, 1.247, 0.212);
+  const map = photo('field', 3);
+  const cloth = (color) => {
+    const m = new T.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.024, color, roughness: 0.74 });
+    m.color.multiplyScalar(2.55);
+    return m;
+  };
+  const canvasMat = cloth(0x81735d),
+    edging = cloth(0x383833),
+    ochre = cloth(0xea7620),
+    webbing = cloth(0x585740);
+  const steel = surface(2, 0xb0b2ae, 0.36, 0.69, 0.001);
+  function soft(m, x, y, z, w, h, d, r) {
+    return mesh(g, new RoundedBoxGeometry(w, h, d, 3, r), m, x, y, z);
+  }
+  soft(edging, 0, 0, -0.034, 0.371, 0.516, 0.191, 0.062);
+  soft(canvasMat, 0, 0.004, 0.003, 0.362, 0.506, 0.19, 0.055);
+  soft(ochre, 0, 0.14, 0.049, 0.371, 0.189, 0.16, 0.047);
+  soft(edging, 0, -0.089, 0.069, 0.292, 0.247, 0.1, 0.038);
+  soft(canvasMat, 0, -0.098, 0.085, 0.288, 0.23, 0.102, 0.04);
+  for (let i = 0; i < 4; i++) {
+    const y = -0.182 + i * 0.043;
+    box(g, webbing, 0, y, 0.138, 0.242, 0.028, 0.007);
+    for (let j = -2; j <= 2; j++) box(g, edging, j * 0.046, y, 0.142, 0.004, 0.028, 0.002);
+  }
+  const badge = canvas(256, 100, (c, w, h) => {
+    c.fillStyle = '#172629';
+    c.fillRect(0, 0, w, h);
+    c.strokeStyle = '#ab8964';
+    c.lineWidth = 4;
+    c.setLineDash([5, 3]);
+    c.strokeRect(5, 5, w - 10, h - 10);
+    c.fillStyle = '#f7d184';
+    c.fillRect(26, 40, 59, 19);
+    c.fillRect(46, 20, 19, 59);
+    c.font = 'bold 62px Arial';
+    c.fillText('07', 122, 73);
+    weather(c, w, h, 31);
+  });
+  mesh(g, new T.PlaneGeometry(0.144, 0.056), new T.MeshStandardMaterial({ map: badge }), 0, 0.135, 0.131);
+  for (const s of [-1, 1]) {
+    const x = s * 0.116;
+    soft(edging, x, 0.128, 0.121, 0.032, 0.2, 0.024, 0.008);
+    box(g, webbing, x, 0.092, 0.139, 0.026, 0.189, 0.006);
+    soft(0x1e2021, x, 0.056, 0.147, 0.051, 0.062, 0.018, 0.008);
+    box(g, steel, x, 0.066, 0.157, 0.034, 0.013, 0.004);
+    for (const k of [-1, 1]) box(g, 0x494945, x + k * 0.014, 0.039, 0.157, 0.009, 0.021, 0.005);
+    wire(
+      g,
+      edging,
+      [
+        [s * 0.12, 0.2, 0.03],
+        [s * 0.135, 0.276, -0.11],
+        [s * 0.142, 0.285, -0.27],
+        [s * 0.147, 0.134, -0.343],
+      ],
+      0.022,
+    );
+    soft(webbing, s * 0.174, -0.094, 0.012, 0.093, 0.209, 0.14, 0.035);
+    soft(edging, s * 0.178, -0.041, 0.035, 0.099, 0.056, 0.125, 0.023);
+  }
+  wire(
+    g,
+    edging,
+    [
+      [-0.087, 0.209, 0.01],
+      [-0.053, 0.28, 0.02],
+      [0.053, 0.28, 0.02],
+      [0.087, 0.209, 0.01],
+    ],
+    0.013,
+  );
+  // Shortwave antenna, cord, D-ring and enamel flask.
+  soft(0x242931, -0.185, 0.04, 0.03, 0.072, 0.148, 0.076, 0.011);
+  cyl(g, 0x111318, -0.197, 0.131, 0.03, 0.012, 0.048);
+  rod(g, 0x212125, [-0.197, 0.15, 0.03], [-0.239, 0.468, 0.03], 0.0046);
+  wire(
+    g,
+    edging,
+    [
+      [-0.2, 0.09, 0.03],
+      [-0.25, 0.24, -0.06],
+      [-0.17, 0.246, -0.17],
+    ],
+    0.006,
+  );
+  cyl(g, steel, 0.177, 0.006, 0.01, 0.042, 0.11);
+  cyl(g, edging, 0.177, 0.075, 0.01, 0.029, 0.032);
+  ring(g, steel, 0.083, -0.158, 0.152, 0.022, 0.004).scale.y = 1.48;
+  const roll = cyl(g, webbing, 0, -0.246, 0.048, 0.073, 0.405);
+  roll.rotation.z = Math.PI / 2;
+  for (const x of [-0.132, 0.132]) cyl(g, edging, x, -0.246, 0.048, 0.077, 0.033).rotation.z = Math.PI / 2;
+  batch(g);
+  return g;
+}

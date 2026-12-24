@@ -5,7 +5,11 @@ export function detects(b, p, d, dark = 0, rain = 0) {
   const front = ((b.x - p.x) * Math.sin(b.yaw) + (b.z - p.z) * Math.cos(b.yaw)) / Math.max(0.01, d);
   if (!b.alert && front < 0.15 && d > 3.75) return false;
   const light = p.inCar || p.beam ? 1 : 1 - 0.46 * dark;
-  const range = (b.alert ? 40 : b.gun ? 31 : 24) * light * (1 - 0.22 * rain) * (1 - 0.44 * (p.duck || 0));
+  const range =
+    (b.alert ? 40 : b.gun ? 31 : 24) *
+    light *
+    (1 - 0.22 * rain) *
+    (1 - 0.44 * (p.duck || 0) - 0.18 * (p.low || 0));
   return d < range;
 }
 export function report(b, team, p, t) {

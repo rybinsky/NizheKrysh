@@ -40,15 +40,16 @@ const ranges = [
   [-184, 608],
   [-171, 605, true],
 ];
-const level = 1.25;
+const flat = () => 1.25;
 const food = (a) => (a.stag ? 3 : 2);
 const maxHealth = (a) => (a.stag ? 68 : 54);
 const quiet = (p) => p.grounded && !p.driving && !p.swimming && !p.transition && !p.roll && p.hp > 0;
 
 export function wildlife(scene, p, geo, { tell, save }) {
   const line = fishing(scene, p, geo, { tell, save });
+  const surface = geo.relief ?? flat;
   const bodies = ranges.map(([x, z, stag = false], id) => {
-    const art = deer(scene, stag, stag ? 1.025 : 0.874 + (id % 4) * 0.024);
+    const art = deer(scene, stag, stag ? 1.025 : 0.874 + (id % 4) * 0.024, surface);
     const actor = {
       deer: true,
       stag,
@@ -60,7 +61,7 @@ export function wildlife(scene, p, geo, { tell, save }) {
         return this.state.x;
       },
       get y() {
-        return level;
+        return this.state.y;
       },
       get z() {
         return this.state.z;
@@ -71,8 +72,9 @@ export function wildlife(scene, p, geo, { tell, save }) {
     };
     return { actor, sample: art.sample };
   });
-  const shadows = hoofShadows(scene, bodies);
+  const shadows = hoofShadows(scene, bodies, surface);
   function dry(x, z) {
+    const level = surface(x, z);
     return z > 116 && geo.floor(x, z, level + 0.01, 0) === level && geo.clear(x, level, z, 0.65);
   }
   // Probe the nose and rump as well as the feet. This uses the live
@@ -95,7 +97,7 @@ export function wildlife(scene, p, geo, { tell, save }) {
         return {
           id,
           x,
-          y: level,
+          y: surface(x, z),
           z,
           yaw,
           goal: yaw,
@@ -114,7 +116,7 @@ export function wildlife(scene, p, geo, { tell, save }) {
     }
     // No exposed surface in this region. Retry later without rendering a
     // carcass in the water or inside a player-built shelter.
-    return { id, x, y: level, z, hp: 0, taken: true, respawn: 30 };
+    return { id, x, y: surface(x, z), z, hp: 0, taken: true, respawn: 30 };
   }
   function reset() {
     const data = (p.wildlife ||= {});
@@ -122,6 +124,7 @@ export function wildlife(scene, p, geo, { tell, save }) {
     data.animals = bodies.map(({ actor: a }, i) => {
       const prior = previous?.[i];
       a.state = prior && (prior.taken || dry(prior.x, prior.z)) ? prior : spawn(a);
+      a.state.y = surface(a.x, a.z);
       a.art.root.visible = false;
       return a.state;
     });
@@ -178,10 +181,12 @@ export function wildlife(scene, p, geo, { tell, save }) {
     const target = fleeing ? (a.hp < maxHealth(a) ? 6.9 : 8.8) : d.walk ? 0.96 : 0;
     d.speed += clamp(target - d.speed, -8 * dt, (fleeing ? 13 : 1.8) * dt);
     if (d.speed < 0.001) return;
-    const step = dt * d.speed;
     const steer = (fleeing ? 5.6 : 1.55) * dt;
     const turning = delta(d.goal - d.yaw);
     let yaw = delta(d.yaw + clamp(turning, -steer, steer));
+    // Match the distance advanced along the incline to the hoof cycle.
+    const rise = surface(d.x + Math.sin(yaw) * 0.65, d.z - Math.cos(yaw) * 0.65) - d.y;
+    const step = (dt * d.speed * 0.65) / Math.hypot(0.65, rise);
     // A sprint can end on the road. Let the animal return to the verge.
     const avoidRoad = !fleeing && !onRoad(d.x, d.z, 6);
     const possible = (angle, amount) => {
@@ -209,6 +214,7 @@ export function wildlife(scene, p, geo, { tell, save }) {
     d.yaw = yaw;
     d.x += Math.sin(yaw) * step;
     d.z -= Math.cos(yaw) * step;
+    d.y = surface(d.x, d.z);
   }
   function tick(t, dt) {
     line.tick(t, dt);
@@ -241,7 +247,7 @@ export function wildlife(scene, p, geo, { tell, save }) {
       a.state.taken ||
       a.state.fall < 1 ||
       !quiet(p) ||
-      Math.abs(p.y - level) > 0.65 ||
+      Math.abs(p.y - a.y) > 0.85 ||
       distance(a, p) > 2.3
     )
       return false;

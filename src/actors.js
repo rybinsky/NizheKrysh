@@ -1,5 +1,7 @@
+import { lowerBody } from './stance.js';
 import { stroke, axeAngles } from './combatMotion.js';
-import { cadence } from './gait.js';
+import { cadence, gaitBlend } from './gait.js';
+import { footing } from './footing.js';
 import { poseClock } from './motionLayer.js';
 import { swimPose } from './swim.js';
 import * as T from 'three';
@@ -195,11 +197,14 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
   root.add(body);
   dress(body, joints, i, female, hostile, hero);
   const coat = fabric(body.getObjectByName('Jacket'));
-  if (!hero) body.scale.set(0.96 + 0.041 * (i % 4), 0.956 + (i % 5) * 0.016, 0.97 + 0.033 * (i % 3));
+  // Keep the skeleton's frame orthogonal for the leg and arm solves.
+  // Shoulder width and coat cuts are already varied on the garment mesh.
+  if (!hero) body.scale.setScalar(0.956 + (i % 5) * 0.016);
   body.traverse((o) => {
     if (!o.isMesh) return;
     o.frustumCulled = false;
-    o.castShadow = o.receiveShadow = true;
+    o.castShadow = !o.material.transparent;
+    o.receiveShadow = true;
   });
   const rest = [];
   for (const name of [
@@ -218,7 +223,8 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
   }
   const pelvis = joints.Hips.position.clone(),
     mixer = new T.AnimationMixer(body);
-  const updatePose = hero ? poseClock(mixer, joints) : (dt) => mixer.update(dt);
+  const updatePose = poseClock(mixer, joints);
+  if (hero) body.userData.gait = gaitBlend();
   const actions = {};
   for (const a of model.clips) {
     const act = mixer.clipAction(a).play();
@@ -241,6 +247,8 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
   const breathRate = 1.42 + (i % 7) * 0.078;
   const feet = new T.Vector3(),
     swing = [0, 0];
+  let breath = i * 1.637 * breathRate,
+    effort = 0;
   let previousSpeed = 0,
     inertialLean = 0;
   // Bind-pose forward in the head frame, independent of the inherited idle
@@ -280,6 +288,7 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
     actions.Run.time = (actions.Walk.time / wt) * rt;
 
     updatePose(dt);
+    if (hero) body.userData.gait.update(speed, dt);
     const t = mixer.time + i * 1.637;
     const beat = t % (3.1 + (i % 6) * 0.39);
     const shut = Math.max(
@@ -303,7 +312,17 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
     for (const [bone, rotation] of rest) bone.quaternion.slerp(rotation, relax);
     joints.Hips.position.lerp(pelvis, relax);
     const still = relax * (1 - closed);
-    const inhale = Math.sin(t * breathRate + 0.18 * Math.sin(0.84 * t));
+    // Keep the breathing phase continuous through a sprint and its
+    // recovery. The chest expands first, then the collarbones lift.
+    const work = smoothstep(speed, 1.8, 5.1);
+    effort = toward(effort, work, dt, work > effort ? 0.96 : 0.31);
+    breath += dt * breathRate * (1 + 0.89 * effort);
+    const inhale = Math.sin(breath + 0.18 * Math.sin(0.84 * t));
+    const recover = effort * still;
+    const shrug = (0.011 * still + 0.035 * recover) * Math.sin(breath - 0.39);
+    adjust(root, joints.lCollar, Z, -shrug);
+    adjust(root, joints.rCollar, Z, shrug);
+    adjust(root, joints.Neck, X, 0.018 * recover * inhale);
     const weight = Math.tanh(2.6 * Math.sin(t * 0.82 + 0.26 * Math.sin(t * 0.69))) * still;
     const stride = actions.Walk.weight + actions.Run.weight;
     const runningWeight = actions.Run.weight;
@@ -313,7 +332,7 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
       inertialLean = toward(inertialLean, impulse * 0.015, dt, 6);
     }
     adjust(root, joints.Spine, X, (-inertialLean - 0.038 * runningWeight) * (1 - closed));
-    adjust(root, joints.Spine2, X, 0.015 * inhale * still);
+    adjust(root, joints.Spine2, X, inhale * (0.015 * still + 0.028 * recover));
     adjust(root, joints.Spine1, Z, -0.048 * weight);
     adjust(root, joints.Spine, Y, 0.052 * weight);
     // Small transfer of weight with each pause. Re-aim the thighs to
@@ -382,8 +401,50 @@ function direct(root, bone, child, to, opacity) {
   shift.setFromUnitVectors(line, to).multiply(bone.quaternion);
   bone.quaternion.slerp(shift, opacity);
 }
+// The navigation controller may slide along a wall, back away or hold
+// still while aiming. Drive both stride and foot locks from measured travel.
+function npcStride(scene, root, body, joints, move) {
+  const previous = new T.Vector3();
+  const contact = { grounded: true, y: 0, speed: 0 };
+  const feet = footing(
+    {
+      floor(x, z, high, r) {
+        const terrain = scene.userData.footing;
+        return terrain ? terrain.floor(x, z, high, r) : contact.y;
+      },
+    },
+    root,
+    body,
+    joints,
+  );
+  let ready = false,
+    redirect = 0;
+  return (dt, nominal, closed, offGround, player) => {
+    body.position.set(0, 0, 0);
+    const dx = root.position.x - previous.x,
+      dz = root.position.z - previous.z;
+    const distance = Math.hypot(dx, dz);
+    const tracked = ready && distance < 0.8 && dt > 0 && dt <= 0.15;
+    const speed = tracked ? Math.min(6, distance / dt) : nominal;
+    previous.copy(root.position);
+    ready = !offGround;
+    const phase = move(dt, offGround ? 0 : speed, closed);
+    if (offGround || (player && Math.hypot(player.x - previous.x, player.z - previous.z) > 26)) {
+      redirect = 0;
+      feet.reset();
+      return;
+    }
+    if (!tracked) feet.reset();
+    const direction = tracked && speed > 0.04 ? delta(Math.atan2(dx, -dz) + root.rotation.y) : 0;
+    redirect = toward(redirect, Math.min(1, speed / 0.74), dt, 18);
+    contact.y = root.position.y;
+    contact.speed = speed;
+    feet.place(contact, dt, phase, direction, redirect);
+  };
+}
 export function inhabitant(scene, i, worker = false) {
   const { root, body, joints, move, lookAt, grip, coat } = actor(scene, !worker, i, false, false);
+  const stride = npcStride(scene, root, body, joints, move);
   let last = 0,
     guard = 0,
     attention = 0,
@@ -401,7 +462,19 @@ export function inhabitant(scene, i, worker = false) {
       last = t;
       coat(dt);
       const hurt = clamp(stun / 0.34, 0, 1);
-      move(dt, speed, Math.max(fallen, smoothstep(hurt, 0.55, 0.86)));
+      // A passenger uses the moving boat's own seated or standing pose.
+      const afloat =
+        root.position.y < 0.4 &&
+        !Number.isFinite(
+          scene.userData.footing?.floor(root.position.x, root.position.z, root.position.y + 0.02, 0.012),
+        );
+      stride(
+        dt,
+        speed,
+        Math.max(fallen, smoothstep(hurt, 0.55, 0.86)),
+        fallen > 0 || !player || afloat,
+        player,
+      );
       guard = toward(guard, alarm ? 1 : 0, dt, alarm ? 12 : 5);
       const dx = player ? root.position.x - player.x : 0,
         dz = player ? root.position.z - player.z : 0;
@@ -423,7 +496,7 @@ export function inhabitant(scene, i, worker = false) {
       const nod = envelope(contact, 0.18, 0.18, 0.045, 0.29);
       const tilt = near
         ? Math.atan2(
-            player.y + 1.61 - 0.46 * (player.duck || 0) - root.position.y - 1.68 * body.scale.y,
+            player.y + 1.61 - lowerBody(player) - root.position.y - 1.68 * body.scale.y,
             Math.max(0.35, d),
           )
         : 0;
@@ -504,6 +577,7 @@ export function raiders(scene) {
       mate != null
         ? actor(scene, mate === 1, [6, 3, 15][mate], false, false)
         : actor(scene, id === 5, id++, true, false);
+    const stride = npcStride(scene, root, body, joints, move);
     const gear = group(root);
     const metal = surface(2, 0x828785),
       wood = surface(3),
@@ -531,7 +605,9 @@ export function raiders(scene) {
       flinchWeight = 0;
     let eyeContact = 0,
       turnHead = 0,
-      pitchHead = 0;
+      pitchHead = 0,
+      restTime = 0;
+    const expression = body.getObjectByName('Head').morphTargetInfluences;
     function pose(b, t, dt, moving, swim, player, enemy) {
       const fall = Math.min(1, b.fall * 1.67);
       root.position.set(b.x, b.y + 0.08 * fall, b.z);
@@ -539,14 +615,21 @@ export function raiders(scene) {
       root.rotation.x = fall * 1.48;
       coat(dt, swim);
       if (!root.visible) return;
-      body.position.set(0, 0, 0);
       body.rotation.set(0, 0, 0);
       flinchWeight = toward(flinchWeight, b.stun > 0 ? Math.min(1, b.stun * 9) : 0, dt, b.stun ? 34 : 13);
-      move(dt, !swim && moving ? (b.alert ? 3.28 : 1.04) : 0, Math.max(fall, flinchWeight * 0.83));
+      stride(
+        dt,
+        moving ? (b.alert ? 3.28 : 1.04) : 0,
+        Math.max(fall, flinchWeight * 0.83),
+        swim || fall > 0,
+        player,
+      );
       const attack = b.swing / 0.39;
       // A companion can hurry to catch the player without drawing a bead on them.
       const ready = mate == null ? b.alert : enemy;
       lift += ((b.windup || attack ? 1 : ready && gun ? 0.77 : 0) - lift) * (1 - Math.exp(-dt * 11));
+      expression[1] = 0;
+      expression[2] = (1 - fall) * Math.max(flinchWeight, 0.71 * lift);
       if (mate != null && player && !swim) {
         const dx = b.x - player.x,
           dz = b.z - player.z;
@@ -554,18 +637,24 @@ export function raiders(scene) {
         const relative = delta(Math.atan2(dx, dz) - root.rotation.y);
         const near = !enemy && !fall && !b.stun && dist < 4.7 && Math.abs(relative) < 1.47;
         const tilt = Math.atan2(
-          player.y + 1.61 - 0.46 * (player.duck || 0) - b.y - 1.68 * body.scale.y,
+          player.y + 1.61 - lowerBody(player) - b.y - 1.68 * body.scale.y,
           Math.max(0.4, dist),
         );
         eyeContact = near ? eyeContact + dt : 0;
+        // A companion on watch breaks eye contact to check the trail,
+        // but never scans during combat, a greeting, or while moving.
+        restTime = enemy || moving || fall || b.stun ? 0 : restTime + dt;
+        const watch = envelope(restTime % (7.8 + mate * 0.67), 3.68 + 0.42 * mate, 0.46, 0.85, 0.58);
+        const direction = mate === 1 ? -1 : 1;
+        const glance = watch * (near ? smoothstep(eyeContact, 2.3, 3.4) : 1);
         const nod = envelope(eyeContact, 0.21, 0.18, 0.036, 0.26);
-        turnHead = toward(turnHead, near ? clamp(relative, -0.83, 0.83) : 0, dt, 10);
-        pitchHead = toward(pitchHead, near ? tilt - 0.091 * nod : -0.045, dt, 9);
+        const contactYaw = near ? clamp(relative, -0.83, 0.83) : 0;
+        turnHead = toward(turnHead, contactYaw * (1 - glance) + direction * 0.52 * glance, dt, 10);
+        pitchHead = toward(pitchHead, near ? tilt * (1 - glance) - 0.091 * nod : -0.045, dt, 9);
         const weight = (1 - fall) * (1 - flinchWeight) * (1 - lift);
         adjust(root, joints.Spine2, Y, 0.18 * weight * turnHead);
         lookAt(turnHead, pitchHead, weight * 0.95);
-        body.getObjectByName('Head').morphTargetInfluences[1] =
-          weight * envelope(eyeContact, 0.14, 0.42, 0.61, 0.81) * 0.51;
+        expression[1] = weight * envelope(eyeContact, 0.14, 0.42, 0.61, 0.81) * 0.51;
       }
       const phase = b.windup > 0 ? 0.53 * (1 - b.windup / 0.54) : 1 - 0.47 * attack;
       const m = stroke(true, 1 - phase);

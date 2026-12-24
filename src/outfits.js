@@ -1,3 +1,4 @@
+import { stitch } from './pack.js';
 import { portrait } from './portrait.js';
 import * as T from 'three';
 import { batch, group, mesh, box, ball, rod, ring, canvas, weather } from './model.js';
@@ -36,7 +37,7 @@ function recolour(geometry, female, index) {
     for (let k = 0; k < palette.length; k++) {
       const a = palette[k],
         s = c.r / a.r;
-      if (s > 0.82 && s < 1.18 && Math.abs(c.g - a.g * s) < 0.0001 && Math.abs(c.b - a.b * s) < 0.0001) {
+      if (s > 0.56 && s < 1.24 && Math.abs(c.g - a.g * s) < 0.0001 && Math.abs(c.b - a.b * s) < 0.0001) {
         const b = hues[k];
         attr.setXYZ(i, b.r * s, b.g * s, b.b * s);
         break;
@@ -84,9 +85,7 @@ export function dress(body, j, i, female, hostile, hero) {
   const { hair } = portrait(body, i, female, hostile, hero);
   details(body, j, hair, i, style, female, hostile, hero);
   if (trader) {
-    if (hair) hair.visible = false;
-    const hairline = ball(body, 0x281b16, 0, 1.701, 0.05, 0.087, 0.089, 0.068);
-    j.Head.attach(hairline);
+    wearHair(body, hair);
     const cap = group(body, 0, 1.75, 0.019);
     const wool = surface(1, 0x282f35, 0.93, 0, 0.001);
     const material = new T.MeshStandardMaterial({ color: 0x293844, roughness: 0.9 });
@@ -203,16 +202,80 @@ function belt(g, material, pts, width) {
   material.side = T.DoubleSide;
   return mesh(g, shape, material, 0, 0, 0);
 }
+// The original crop includes tapered strands at the temples and nape.
+// Compress only the part covered by a cap and share the fitted geometry.
+const cropped = new WeakMap();
+function wearHair(body, hair) {
+  const original = hair.geometry;
+  if (!cropped.has(original)) {
+    const fit = original.clone();
+    const pos = fit.attributes.position;
+    hair.updateWorldMatrix(true, false);
+    const frame = body.matrixWorld.clone().invert().multiply(hair.matrixWorld);
+    const inverse = frame.clone().invert(),
+      point = new T.Vector3();
+    for (let k = 0; k < pos.count; k++) {
+      point.fromBufferAttribute(pos, k).applyMatrix4(frame);
+      const pressure = T.MathUtils.smoothstep(point.y, 1.675, 1.747);
+      point.x *= 1 - pressure * 0.2;
+      point.z = 0.016 + (point.z - 0.016) * (1 - pressure * 0.28);
+      if (point.y > 1.721) point.y = 1.721 + 0.21 * (point.y - 1.721);
+      point.applyMatrix4(inverse);
+      pos.setXYZ(k, point.x, point.y, point.z);
+    }
+    fit.computeVertexNormals();
+    cropped.set(original, fit);
+  }
+  hair.geometry = cropped.get(original);
+}
+
+// A little repeating swatch of V-shaped stitches. Keep it in linear space
+// so the same yarn height can drive bump and diffuse from one texture.
+let ribbing;
+function knit() {
+  if (ribbing) return ribbing;
+  const size = 128,
+    data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const u = (x % 16) / 16 - 0.5;
+      const v = (2 * Math.PI * y) / 16;
+      const rib = 0.5 + 0.5 * Math.cos(2 * Math.PI * u);
+      const loop = 0.5 + 0.5 * Math.sin(v + Math.abs(u) * 9);
+      const lint = Math.sin((y * size + x) * 7.95) * Math.cos(y * 831 + x * 66);
+      const grey = Math.round(113 + 68 * rib + 44 * loop + 21 * lint);
+      const k = (y * size + x) * 4;
+      data[k] = data[k + 1] = data[k + 2] = grey;
+      data[k + 3] = 255;
+    }
+  const mat = new T.DataTexture(data, size, size);
+  mat.wrapS = mat.wrapT = T.RepeatWrapping;
+  mat.repeat.set(10, 2.8);
+  mat.generateMipmaps = true;
+  mat.minFilter = T.LinearMipmapLinearFilter;
+  mat.magFilter = T.LinearFilter;
+  mat.anisotropy = 4;
+  mat.needsUpdate = true;
+  ribbing = mat;
+  return ribbing;
+}
+
 function watchCap(body, head, hair, color) {
-  hair.visible = false;
+  wearHair(body, hair);
   const hat = group(body, 0, 1.73, 0.016);
+  hat.name = 'Шапка с отворотом';
   const pairs = [
     [0.075, -0.015],
-    [0.096, -0.016],
-    [0.101, -0.009],
+    [0.097, -0.016],
+    [0.101, -0.012],
+    [0.101, -0.008],
+    [0.099, -0.006],
+    [0.101, -0.003],
+    [0.098, 0.015],
     [0.1, 0.024],
     [0.097, 0.028],
-    [0.094, 0.027],
+    [0.091, 0.027],
+    [0.092, 0.032],
     [0.093, 0.049],
     [0.088, 0.062],
     [0.074, 0.076],
@@ -220,31 +283,46 @@ function watchCap(body, head, hair, color) {
     [0.031, 0.098],
     [0, 0.101],
   ];
-  const fabric = surface(3, color, 0.95, 0, 0.006, 'field');
-  fabric.color.multiplyScalar(2.5);
+  const map = knit();
+  const fabric = new T.MeshStandardMaterial({
+    map,
+    color,
+    roughness: 0.91,
+    vertexColors: true,
+    bumpMap: map,
+    bumpScale: 0.0026,
+  });
   const g = new T.LatheGeometry(
     pairs.map((p) => new T.Vector2(...p)),
-    104,
+    96,
   );
   const a = g.attributes.position;
+  const shades = new Float32Array(a.count * 3);
   for (let k = 0; k < a.count; k++) {
     const x = a.getX(k),
       y = a.getY(k),
       z = a.getZ(k),
       angle = Math.atan2(x, z);
-    const r = 1 + 0.009 * Math.cos(angle * 52) + 0.011 * Math.sin(angle * 7 + y * 60);
+    const seam =
+      Math.pow(0.5 + 0.5 * Math.cos(6 * angle - 0.31), 18) * T.MathUtils.smoothstep(y, 0.03, 0.077);
+    const cuff = k % pairs.length;
+    const light = cuff === 9 ? 0.46 : cuff === 8 || cuff === 2 ? 1.25 : cuff < 9 ? 1.08 : 0.92;
+    shades.fill(light * (1 - 0.33 * seam), k * 3, k * 3 + 3);
+    const r = 1 + 0.016 * Math.cos(angle * 24) + 0.017 * Math.sin(angle * 7 + y * 60) - 0.055 * seam;
     a.setXYZ(
       k,
-      x * r + 0.008 * y * 9,
-      y + 0.017 * Math.cos(angle + 3.5) * Math.max(0, 1 - 10 * y),
-      z * r * 1.24 + 0.014 * y * 10,
+      x * r + 0.007 * y * 9,
+      y + 0.017 * Math.cos(angle + 3.5) * Math.max(0, 1 - 10 * y) - seam * 0.003,
+      z * r * 1.24 + 0.022 * y * 10,
     );
   }
+  g.setAttribute('color', new T.BufferAttribute(shades, 3));
   g.computeVertexNormals();
   mesh(hat, g, fabric, 0, 0, 0);
-  box(hat, 0x92754a, -0.047, 0.013, -0.111, 0.033, 0.022, 0.004).rotation.y = 0.52;
-  const side = ball(hat, 0x33241d, 0, -0.021, 0.026, 0.085, 0.049, 0.088);
-  side.position.z = 0.042;
+  const tab = surface(3, 0xffb558, 0.91, 0, 0.001, 'field');
+  tab.color.multiplyScalar(2.8);
+  const fold = mesh(hat, new RoundedBoxGeometry(0.026, 0.032, 0.006, 1, 0.002), tab, 0.059, -0.016, 0.103);
+  fold.rotation.set(-0.08, 0.73, -0.135);
   head.attach(hat);
 }
 function details(body, j, hair, i, style, female, hostile, hero) {
@@ -252,12 +330,31 @@ function details(body, j, hair, i, style, female, hostile, hero) {
   if (!female && !hero && ((!hostile && [2, 6, 11, 15].includes(i)) || (hostile && [1, 4, 8].includes(i))))
     watchCap(body, j.Head, hair, hostile ? 0x434544 : i === 15 ? 0xa55429 : 0x354952);
   if (!hostile && !hero && [1, 3, 8, 17].includes(i)) {
-    const frame = group(body, 0, female ? 1.684 : 1.695, female ? -0.091 : -0.097);
-    const steel = new T.MeshStandardMaterial({ color: 0x51443b, roughness: 0.4, metalness: 0.4 });
+    const frame = group(body, 0, female ? 1.684 : 1.695, female ? -0.097 : -0.102);
+    frame.name = 'Очки';
+    const steel = new T.MeshStandardMaterial({ color: 0x86664e, roughness: 0.32, metalness: 0.62 });
+    const glass = new T.MeshStandardMaterial({
+      color: 0x96c2c3,
+      roughness: 0.13,
+      transparent: true,
+      opacity: 0.077,
+      depthWrite: false,
+      envMapIntensity: 1.7,
+      side: T.BackSide,
+    });
+    // A single curved shell per lens. Leave the face and lashes visible.
+    const disk = new T.CircleGeometry(0.024, 24, 0, Math.PI * 2);
+    disk.attributes.position.setZ(0, -0.0038);
+    disk.computeVertexNormals();
     for (const s of [-1, 1]) {
       const lens = ring(frame, steel, s * 0.034, 0, 0, 0.024, 0.00145);
       lens.scale.set(1.12, 0.78, 1);
-      lens.rotation.y = s * 0.14;
+      lens.rotation.y = -s * 0.14;
+      const pane = mesh(frame, disk, glass, s * 0.034, 0, 0, 1.12, 0.78, 1);
+      pane.rotation.y = lens.rotation.y;
+      pane.castShadow = false;
+      box(frame, steel, s * 0.061, 0.006, 0.004, 0.006, 0.004, 0.009);
+      box(frame, steel, s * 0.009, -0.004, 0.002, 0.003, 0.009, 0.008).rotation.z = -s * 0.22;
       wire(
         frame,
         steel,
@@ -280,6 +377,7 @@ function details(body, j, hair, i, style, female, hostile, hero) {
       ],
       0.0015,
     );
+    stitch(frame);
     j.Head.attach(frame);
   }
   if (hostile || style === 6) return;

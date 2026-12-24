@@ -127,7 +127,7 @@ test('Only exposed banks get a stone face, including at the harbour join', () =>
 test('Leaves settle at the terrain surface and raindrops strike land above the wave plane', () => {
   const scene = new Group();
   const tick = environment(scene, [{ x: 157, y: 6, z: 171 }], [], { floor: () => 1.25 });
-  const leaves = scene.children.find((o) => o.geometry?.type === 'ShapeGeometry');
+  const leaves = scene.children.find((o) => o.name === 'Листопад');
   const rings = scene.children.find((o) => o.geometry?.type === 'RingGeometry');
   const p = { x: 157, z: 171, speed: 0 };
   try {

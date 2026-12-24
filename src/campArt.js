@@ -152,7 +152,7 @@ function textile(p, m, cols, rows, sample) {
     }
   geom.setAttribute('flex', new T.BufferAttribute(flex, 1));
   geom.computeVertexNormals();
-  mesh(p, geom, m.cloth, 0, 0, 0);
+  return mesh(p, geom, m.cloth, 0, 0, 0);
 }
 
 function bench(p, m) {

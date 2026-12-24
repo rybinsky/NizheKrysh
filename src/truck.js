@@ -12,7 +12,8 @@ export function truck(scene, p, geo, crowd, tell, hurt, tone, renderer) {
     (p.car = start(p.car)),
     (p.pickup = start(p.pickup || { x: 76, z: 98, yaw: 0, pickup: true })),
   ];
-  const visuals = cars.map((c, i) => truckArt(scene, probe, i === 1));
+  for (const c of cars) c.y = geo.relief?.(c.x, c.z) ?? c.y;
+  const visuals = cars.map((c, i) => truckArt(scene, probe, i === 1, geo.relief));
   let car = cars[p.vehicleIndex || 0],
     parkedCars = new Map();
   let angle = car.yaw,
@@ -22,7 +23,7 @@ export function truck(scene, p, geo, crowd, tell, hurt, tone, renderer) {
   const park = (c) =>
     parkedCars.set(
       c,
-      hull(c).map((o) => geo.add(o)),
+      hull(c, geo.relief).map((o) => geo.add(o)),
     );
   const ground = surface(2, 0x55605a, 0.64, 0.45);
   const caches = [depot, bunker].map(({ x, y, z }, i) => {
@@ -71,7 +72,7 @@ export function truck(scene, p, geo, crowd, tell, hurt, tone, renderer) {
     car = cars[which];
     if (distance(p, car) > 3.32) return;
     const parked = parkedCars.get(car);
-    const dir = new Vector3(car.x - p.x, 0, car.z - p.z);
+    const dir = new Vector3(car.x - p.x, car.y - p.y, car.z - p.z);
     const d = dir.length();
     const hit = geo.ray({ x: p.x, y: p.y + 1, z: p.z }, dir.normalize(), d);
     if (hit && !parked.includes(hit.solid)) return;
@@ -121,11 +122,13 @@ export function truck(scene, p, geo, crowd, tell, hurt, tone, renderer) {
       const sin = Math.sin(angle + view),
         cos = Math.cos(angle + view);
       origin.set(car.x, car.y + 1.65, car.z);
-      dir.set(-sin, 0.315 + tilt, cos).normalize();
+      const ahead = geo.relief?.(car.x + sin * 3.1, car.z - cos * 3.1) ?? car.y;
+      const grade = (ahead - car.y) / 3.1;
+      dir.set(-sin, 0.315 + tilt - grade * 0.73, cos).normalize();
       const r = 8.1 + 0.071 * Math.abs(car.speed),
         hit = geo.ray(origin, dir, r, 0.23);
       cam.position.copy(origin).addScaledVector(dir, hit ? Math.max(0.36, hit.distance - 0.1) : r);
-      cam.lookAt(car.x + sin * 3.1, car.y + 1.31, car.z - cos * 3.1);
+      cam.lookAt(car.x + sin * 3.1, car.y + 1.31 + (ahead - car.y) * 0.73, car.z - cos * 3.1);
       cam.updateMatrixWorld();
     }
     for (let i = 0; i < cars.length; i++) {

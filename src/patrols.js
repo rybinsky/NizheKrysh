@@ -1,3 +1,4 @@
+import { lowerBody } from './stance.js';
 import { Vector3 } from 'three';
 import { knockback } from './combatContact.js';
 import { distance, delta } from './route.js';
@@ -144,14 +145,25 @@ export function defend(p, t, geo, bots, mates, tell) {
 // Civilian silhouettes use the same collision capsules as the player.
 // A comrade can only hit the first visible body on a ray from the muzzle.
 export function crossesPlayer(p, from, dir, range) {
-  const along = (p.x - from.x) * dir.x + (p.z - from.z) * dir.z;
+  if (p.low) {
+    const dx = Math.sin(p.crawlYaw) * p.low * 0.37,
+      dz = -Math.cos(p.crawlYaw) * p.low * 0.37;
+    for (let i = -2; i <= 2; i++) {
+      if (crossesTorso(p, p.x + i * dx, p.z + i * dz, from, dir, range)) return true;
+    }
+    return false;
+  }
+  return crossesTorso(p, p.x, p.z, from, dir, range);
+}
+function crossesTorso(p, x, z, from, dir, range) {
+  const along = (x - from.x) * dir.x + (z - from.z) * dir.z;
   const slope = dir.x * dir.x + dir.z * dir.z;
   if (slope < 1e-6) return false;
   const d = along / slope;
   if (d < 0 || d >= range) return false;
   const y = from.y + d * dir.y - p.y;
-  const height = p.roll ? 1.1 : 1.86 - (p.duck || 0) * 0.46;
-  return y > -0.03 && y < height && Math.hypot(p.x - from.x - d * dir.x, p.z - from.z - d * dir.z) < 0.42;
+  const height = p.roll ? 1.1 : 1.86 - lowerBody(p);
+  return y > -0.03 && y < height && Math.hypot(x - from.x - d * dir.x, z - from.z - d * dir.z) < 0.42;
 }
 export function formation(mates, bots, api, ground, move, visible, trace, injury, fx) {
   const from = new Vector3(),

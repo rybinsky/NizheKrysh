@@ -293,9 +293,9 @@ export function forest(root, trees, level = 1.25, origin = { x: 0, z: 0 }) {
       v = (needle ? 0 : 2) + Number(Math.sin(x * 71 + z * 47) > 0.03);
     const id = needle ? v : 2 + Math.min(3, Math.floor(((t - 0.29) * 4) / 0.71));
     matrix.position.set(x, y, z);
-    matrix.rotation.set(0, a, 0);
-    const spread = h * (1.04 + 0.274 * Math.sin(x * 9 + z * 12));
-    matrix.scale.set(spread, h, spread);
+    matrix.rotation.set(0.027 * Math.sin(x * 49), a, 0.032 * Math.sin(z * 19), 'YXZ');
+    const spread = h * ((needle ? 1.04 : 1.31) + 0.326 * Math.sin(x * 9 + z * 12));
+    matrix.scale.set(spread, h, spread * (0.99 + 0.15 * Math.sin(x + z)));
     matrix.updateMatrix();
     const color = c.fromArray(colours[id]).multiplyScalar(1 + 0.18 * Math.sin(x * 5.32 - z * 0.73));
     (groups[v] ??= []).push({

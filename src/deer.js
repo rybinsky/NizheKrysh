@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { supportPlane } from './slope.js';
 import { v, group, TAU } from './model.js';
 import { clamp } from './route.js';
 
@@ -502,7 +503,7 @@ function sculpt({ back, neck, head, tail, feet, ears, jaw, eyes }, stag) {
 
 // The swing spline matches the backwards velocity of a planted hoof at
 // both endpoints. In the quicker gait the hind pair push off together.
-function legTarget(leg, phase, stride, walk, run, back) {
+function legTarget(leg, phase, stride, walk, run, back, plane, scale) {
   const { front, s, z, a, b, c } = leg;
   const offset = lerp((front ? 0.25 : 0) + (s > 0 ? 0.5 : 0), (front ? 0.47 : 0) + (s > 0 ? 0.123 : 0), run);
   const u = (phase + 1 - offset) % 1;
@@ -525,13 +526,40 @@ function legTarget(leg, phase, stride, walk, run, back) {
   leg.hipY = hipY * cos(tilt) - z * sin(tilt);
   leg.reach = walk * reach + (front ? 0.018 : -0.038) + z * (cos(tilt) - 1) + hipY * sin(tilt);
   leg.lift = lift;
+  // Sample the actual projected sole, including the shift from shoulder
+  // sway. Keep the contact correction distinct from the animated toe curl.
+  const x = (0.118 * s * cos(roll) + 0.091 * sin(roll)) * scale;
+  const toe = (z - walk * reach - (front ? 0.018 : -0.038) - 0.031) * scale;
+  leg.ground = leg.toePitch = leg.toeRoll = 0;
+  if (plane) {
+    // At a crease in the terrain two halves of the hoof can rest on
+    // different triangles. Align the pastern with its local patch.
+    const w = 0.043 * scale,
+      d = 0.056 * scale;
+    const fl = plane.offset(x - w, toe - d),
+      fr = plane.offset(x + w, toe - d);
+    const rl = plane.offset(x - w, toe + d),
+      rr = plane.offset(x + w, toe + d);
+    const grade = (fl + fr - rl - rr) / (4 * d),
+      cross = (fr + rr - fl - rl) / (4 * w);
+    const center = Math.max(plane.offset(x, toe), (fl + rr) * 0.5, (fr + rl) * 0.5);
+    leg.toePitch = Math.atan(grade);
+    leg.toeRoll = Math.atan(cross * cos(leg.toePitch));
+    leg.ground = center / scale + 0.083 * (Math.hypot(1, grade, cross) - 1) - 0.031 * grade;
+  }
   // Common maximum height driven by the shortest supporting limb.
-  return 0.084 + lift - leg.hipY + Math.sqrt(Math.max(0.01, (a + b + c - 0.002) ** 2 - leg.reach ** 2));
+  return (
+    0.084 +
+    lift +
+    leg.ground -
+    leg.hipY +
+    Math.sqrt(Math.max(0.01, (a + b + c - 0.002) ** 2 - leg.reach ** 2))
+  );
 }
 
 function placeLeg(leg, back, down) {
   const { front, a, b, c, thigh, shin, cannon, hoof, reach, lift } = leg;
-  const low = back.position.y + leg.hipY - 0.084 - lift;
+  const low = back.position.y + leg.hipY - 0.084 - lift - leg.ground;
   const length = Math.max(0.001, Math.hypot(low, reach));
   // Keep the pastern in its preferred pose until the stifle approaches
   // full extension, then rotate the cannon into line with the leg.
@@ -549,10 +577,11 @@ function placeLeg(leg, back, down) {
   thigh.rotation.x = lerp(top - back.rotation.x, front ? -0.5 : 1.07, down);
   shin.rotation.x = lerp(bottom - top, front ? 1.1 : -1.85, down);
   cannon.rotation.x = lerp(ankle - bottom, front ? -1.44 : 1.21, down);
-  hoof.rotation.x = lerp(-ankle - lift * 2.8, -0.54, down);
+  hoof.rotation.x = lerp(-ankle - lift * 2.8 + leg.toePitch, -0.54, down);
+  hoof.rotation.z = leg.toeRoll * (1 - down);
 }
 
-export function deer(scene, stag, scale = 1) {
+export function deer(scene, stag, scale = 1, surface) {
   const root = group(scene);
   const rig = skeleton(root);
   const { back, neck, head, feet, tail, ears, bones, eyes, jaw } = rig;
@@ -597,8 +626,9 @@ export function deer(scene, stag, scale = 1) {
   }
 
   function pose(a, t, dt) {
-    root.position.set(a.x, a.y, a.z);
-    root.rotation.y = -a.yaw;
+    const plane = surface ? supportPlane(surface, a, 0.45 * scale, 0.118 * scale) : null;
+    root.position.set(a.x, plane?.y ?? a.y, a.z);
+    root.rotation.set(plane?.pitch ?? 0, -a.yaw, plane?.roll ?? 0, 'YXZ');
     const down = smoothstep(a.fall, 0, 1);
     const active = 1 - down;
     const walk = smoothstep(a.speed, 0, 0.78) * active,
@@ -651,7 +681,7 @@ export function deer(scene, stag, scale = 1) {
     });
     let support = back.position.y;
     for (const leg of feet) {
-      const limit = legTarget(leg, a.phase, stride, walk, run, back);
+      const limit = legTarget(leg, a.phase, stride, walk, run, back, plane, scale);
       // Smooth minimum lets the body settle before a leg hits full extension.
       const delta = Math.max(0, 0.064 - Math.abs(support - limit));
       support = Math.min(support, limit) - (delta * delta) / (4 * 0.064);
@@ -665,7 +695,7 @@ export function deer(scene, stag, scale = 1) {
 
 // Individual hooves leave the ground at different phases. Contact patches
 // shrink and fade as they rise, independently of the directional sun shadow.
-export function hoofShadows(scene, bodies) {
+export function hoofShadows(scene, bodies, surface) {
   const plane = new T.PlaneGeometry(1, 1, 12, 12).rotateX(-Math.PI / 2);
   const pos = plane.attributes.position,
     shade = [];
@@ -697,14 +727,15 @@ export function hoofShadows(scene, bodies) {
     for (const { actor: a } of bodies) {
       const range = (a.x - p.x) ** 2 + (a.z - p.z) ** 2;
       if (!a.art.root.visible || range > 36 ** 2) continue;
-      stamp.rotation.y = -a.state.yaw;
+      stamp.quaternion.copy(a.art.root.quaternion);
       print(a.x, a.y, a.z, 1.24 + a.state.fall * 0.35, 2.07);
       if (!a.hp || range > 22 ** 2) continue;
       a.art.root.updateWorldMatrix(true, true);
       for (const hoof of a.art.hooves) {
         point.set(0, -0.078, -0.029).applyMatrix4(hoof.matrixWorld);
-        const pressure = 1 - smoothstep(point.y - a.y, 0.012, 0.166);
-        if (pressure > 0.03) print(point.x, a.y, point.z, 0.27 * pressure, 0.37 * pressure);
+        const ground = surface?.(point.x, point.z) ?? a.y;
+        const pressure = 1 - smoothstep(point.y - ground, 0.012, 0.166);
+        if (pressure > 0.03) print(point.x, ground, point.z, 0.27 * pressure, 0.37 * pressure);
       }
     }
     shadows.visible = !!shadows.count;

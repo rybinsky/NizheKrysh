@@ -1,3 +1,4 @@
+import { lowerBody, crawling, bodyContact } from './stance.js';
 import { formation } from './patrols.js';
 import { worldLimit } from './bounds.js';
 import { detects, report, approach } from './watch.js';
@@ -369,6 +370,7 @@ export function combat(scene, camera, spawns, api) {
   }
   function noise(x, z, radius) {
     api.wild?.noise(x, z, radius);
+    api.birdNoise?.(x, z, radius);
     for (const b of bots)
       if (b.hp > 0 && Math.hypot(b.x - x, b.z - z) < radius) {
         b.alert = 12;
@@ -423,7 +425,7 @@ export function combat(scene, camera, spawns, api) {
     const side = !gun ? 0 : p.third ? 0.174 : 0.102 * (1 - status.aim);
     origin.set(
       p.x + Math.cos(p.yaw) * side,
-      p.y + (gun ? 1.447 : 1.39) - (p.duck || 0) * 0.46,
+      p.y + (gun ? 1.447 : 1.39) - lowerBody(p),
       p.z + Math.sin(p.yaw) * side,
     );
     // A thin door may close between the torso and an offset shoulder.
@@ -781,7 +783,7 @@ export function combat(scene, camera, spawns, api) {
         !safe &&
         (b.guard
           ? detects(b, p, d, api.dark?.(), api.rain?.())
-          : d < (b.alert ? 46 : (b.gun ? 26 : 21) * (1 - 0.5 * (p.duck || 0)))) &&
+          : d < (b.alert ? 46 : (b.gun ? 26 : 21) * (1 - 0.5 * (p.duck || 0) - 0.18 * (p.low || 0)))) &&
         visible(b, target);
       if (b.sees) {
         if (!b.alert) b.replan = 0;
@@ -842,7 +844,7 @@ export function combat(scene, camera, spawns, api) {
             if (
               along <= 0 ||
               Math.hypot(displacement.x, displacement.z) > 0.32 ||
-              Math.abs(displacement.y) > 0.54
+              Math.abs(displacement.y) > 0.54 - 0.31 * (p.low || 0)
             )
               hit = false;
             if (hit) {
@@ -882,10 +884,11 @@ export function combat(scene, camera, spawns, api) {
     // Keep a gap between the player and pursuing bodies, even when the
     // player backs into a group. Never push enemies over a ledge.
     if (!p.driving && !p.transition && Math.abs(b.y - p.y) < 1.2) {
-      const gap = distance(b, p);
+      const contact = bodyContact(p, b);
+      const gap = distance(b, contact);
       if (gap < 0.69) {
-        const nx = gap > 0.0001 ? (b.x - p.x) / gap : Math.cos(p.yaw);
-        const nz = gap > 0.0001 ? (b.z - p.z) / gap : Math.sin(p.yaw);
+        const nx = gap > 0.0001 ? (b.x - contact.x) / gap : Math.cos(p.yaw);
+        const nz = gap > 0.0001 ? (b.z - contact.z) / gap : Math.sin(p.yaw);
         const x = b.x + nx * (0.69 - gap),
           z = b.z + nz * (0.69 - gap);
         const floor = ground(x, z);
@@ -902,7 +905,7 @@ export function combat(scene, camera, spawns, api) {
     if (alert && d < 42 && !safe) status.danger++;
     if (root.visible) {
       if (d < 36 || alert || b.stun || !b.poseTime || t - b.poseTime > 1 / 19) {
-        b.art.pose(b, t, b.poseTime ? Math.min(0.12, t - b.poseTime) : dt, moving, swim);
+        b.art.pose(b, t, b.poseTime ? Math.min(0.12, t - b.poseTime) : dt, moving, swim, p);
         b.poseTime = t;
       } else root.position.set(b.x, b.y, b.z);
     }
@@ -949,6 +952,7 @@ export function combat(scene, camera, spawns, api) {
     camera.getWorldPosition(eye);
     camera.getWorldDirection(sight);
     const ready =
+      (!crawling(p) || (p.prone && p.low > 0.97 && guns[weapon] && Math.cos(p.yaw - p.crawlYaw) > 0.94)) &&
       !status.fishing &&
       !p.swimming &&
       !p.driving &&
@@ -989,7 +993,14 @@ export function combat(scene, camera, spawns, api) {
     status.kick = kick;
     status.pump = pump;
     status.loading = status.reloading > 0 ? 1 - status.reloading / loadFull : 0;
-    if (status.fishing || (p.third && boom > 0.75) || p.roll || p.transition) model.root.visible = false;
+    if (
+      status.fishing ||
+      (crawling(p) && !guns[weapon]) ||
+      (p.third && boom > 0.75) ||
+      p.roll ||
+      p.transition
+    )
+      model.root.visible = false;
     else
       model.animate(
         p,
@@ -1017,7 +1028,7 @@ export function combat(scene, camera, spawns, api) {
       : p.driving
         ? v(p.x, p.y + 1.58, p.z)
         : p.third
-          ? v(p.x, p.y + 1.404 - (p.duck || 0) * 0.46, p.z)
+          ? v(p.x, p.y + 1.404 - lowerBody(p), p.z)
           : eye.clone().add(v(0, -0.18, 0));
     if (p.roll) target.set(p.x, p.y + 1.404 - 0.704 * Math.sin(Math.PI * p.roll.u), p.z);
     animateMates(p, t, dt);

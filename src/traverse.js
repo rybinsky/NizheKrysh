@@ -1,3 +1,4 @@
+import { crawling, crawlSpace, shiftStance } from './stance.js';
 import { advanceRoll } from './parkour.js';
 import { clamp } from './route.js';
 import { height, gravity } from './hydrodynamics.js';
@@ -86,6 +87,11 @@ export function space(solids, panes = []) {
     });
   const nearby = (x, z) => cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) || vacant;
   const inactive = (o) => o.open || o.pane?.broken;
+  let terrain;
+  const relief = (x, z) => terrain?.sample(x, z) ?? 1.25;
+  function setRelief(field) {
+    terrain = field;
+  }
   function ray(origin, dir, max = 120, radius = 0) {
     let best = max,
       hit = null;
@@ -117,31 +123,49 @@ export function space(solids, panes = []) {
         nextZ += dz;
       }
     }
+    if (terrain && best > 0) {
+      const t = terrain.ray(origin, dir, best, radius);
+      if (t < best) {
+        const x = origin.x + dir.x * t,
+          z = origin.z + dir.z * t;
+        return { distance: t, solid: { x, z, w: 0.6, d: 0.6, bottom: -3, top: relief(x, z), terrain: true } };
+      }
+    }
     return hit ? { distance: best, pane: hit.pane, solid: hit } : null;
   }
   function floor(x, z, maxY = 1.87, r = radius) {
     let y = -Infinity;
     for (const o of nearby(x, z)) {
-      if (!inactive(o) && o.top <= maxY + 0.001 && o.top > y && inside(o, x, z, r)) y = o.top;
+      if (inactive(o) || !inside(o, x, z, r)) continue;
+      const top = o.terrain && terrain ? relief(x, z) : o.top;
+      if (top <= maxY + 0.001 && top > y) y = top;
     }
     return y;
   }
-  function clear(x, y, z, r = radius) {
+  function clear(x, y, z, r = radius, height = tall) {
+    if (terrain && y >= 1.249 && relief(x, z) > y + 0.005) return false;
     for (const o of nearby(x, z)) {
-      if (!inactive(o) && o.top > y + 0.005 && o.bottom < y + tall - 0.005 && inside(o, x, z, r))
+      if (!inactive(o) && o.top > y + 0.005 && o.bottom < y + height - 0.005 && inside(o, x, z, r))
         return false;
     }
     return true;
   }
   function ground(x, z) {
     if (!inBounds(x, z)) return null;
-    const y = Math.max(-0.9, floor(x, z, 1.56, 0.33));
+    const y = Math.max(-0.9, floor(x, z, Math.max(1.56, relief(x, z)), 0.33));
     return clear(x, y, z, 0.32) ? y : null;
   }
-  function stepTo(p, x, z) {
-    if (!inBounds(x, z)) return;
+  const canProne = crawlSpace(floor, clear, relief);
+  function stepTo(p, x, z, people) {
+    if (!inBounds(x, z) || (p.x === x && p.z === z)) return;
     let y = p.y;
-    if (!clear(x, y, z)) {
+    if (terrain && p.grounded && Math.abs(p.y - relief(p.x, p.z)) < 0.001) {
+      const h = relief(x, z);
+      if (h > 1.25 || p.y > 1.25) y = h;
+    }
+    if (crawling(p)) {
+      if (!canProne(p, x, y, z, p.crawlYaw, people) || (p.low < 0.98 && !clear(x, y, z))) return;
+    } else if (!clear(x, y, z)) {
       if (!p.grounded) return;
       y = floor(x, z, p.y + step);
       if (!(y > p.y) || !clear(x, y, z)) return;
@@ -183,7 +207,7 @@ export function space(solids, panes = []) {
   function walk(p, input, dt, t, hurt = () => {}) {
     if (p.landPower && (p.landTime += dt) >= 0.32) p.landTime = p.landPower = 0;
     p.rollWait = Math.max(0, (p.rollWait || 0) - dt);
-    if (p.roll) return advanceRoll(p, { clear, floor }, dt, input.people);
+    if (p.roll) return advanceRoll(p, { clear, floor, relief }, dt, input.people);
     if (p.transition) {
       const q = p.transition;
       q.elapsed += dt;
@@ -203,7 +227,11 @@ export function space(solids, panes = []) {
       }
       return;
     }
-    const { f, h, run, jump } = input,
+    shiftStance(p, dt, input, clear, canProne);
+    const low = crawling(p);
+    const { f, h } = input,
+      run = input.run && !low,
+      jump = input.jump && !low,
       amount = Math.hypot(f, h);
     // Allow a press just before landing or one frame past the lip. Consume
     // both windows at takeoff so a second tap cannot create an air jump.
@@ -232,9 +260,12 @@ export function space(solids, panes = []) {
     if (p.energy < 1) p.tired = true;
     if (p.energy >= 23) p.tired = false;
     if (p.swimming || jump || run) p.crouch = false;
-    p.duck = (p.duck || 0) + ((p.crouch && p.grounded ? 1 : 0) - (p.duck || 0)) * (1 - Math.exp(-dt * 13));
+    p.duck =
+      (p.duck || 0) + (((p.crouch || low) && p.grounded ? 1 : 0) - (p.duck || 0)) * (1 - Math.exp(-dt * 13));
     const sprint = !input.aim && !input.melee && amount > 0 && run;
-    const pace = targetPace(p, input, sprint) * (input.encumbrance ?? 1);
+    const pace =
+      (low ? (p.low > 0.97 ? (input.aim ? 0.29 : 0.71) : 0) : targetPace(p, input, sprint)) *
+      (input.encumbrance ?? 1);
     const speed = pace / Math.max(1, amount);
     const dx = (Math.sin(p.yaw) * f + Math.cos(p.yaw) * h) * speed;
     const dz = (-Math.cos(p.yaw) * f + Math.sin(p.yaw) * h) * speed;
@@ -264,8 +295,8 @@ export function space(solids, panes = []) {
         az = (dz - p.vz) * damp;
       p.vx += ax;
       p.vz += az;
-      stepTo(p, p.x + dx * s - ax / rate, p.z);
-      stepTo(p, p.x, p.z + dz * s - az / rate);
+      stepTo(p, p.x + dx * s - ax / rate, p.z, input.people);
+      stepTo(p, p.x, p.z + dz * s - az / rate, input.people);
       if (p.x === ox && s > 0) p.vx = 0;
       if (p.z === oz && s > 0) p.vz = 0;
       travelled += Math.hypot(p.x - ox, p.z - oz);
@@ -273,7 +304,11 @@ export function space(solids, panes = []) {
       p.vy = Math.max(-30, p.vy - gravity * s);
       p.y += s * p.vy;
       const surface = height(p.x, p.z, t) * 0.61 - 0.945;
-      const land = floor(p.x, p.z, prev + 0.025);
+      const land = floor(
+        p.x,
+        p.z,
+        Math.max(prev + 0.025, terrain && prev > 1.22 ? relief(p.x, p.z) : -Infinity),
+      );
       p.grounded = p.swimming = false;
       if (p.vy > 0) {
         if (!clear(p.x, p.y, p.z)) {
@@ -308,10 +343,26 @@ export function space(solids, panes = []) {
     p.speed = Math.hypot(p.vx, p.vz);
     exertion(p, dt, amount > 0, sprint, travelled, pace);
     if (p.swimming) p.stepPhase += travelled * 1.36;
+    else if (low) p.stepPhase += (2 * Math.PI * travelled) / 0.785;
     else if (dt > 0 && p.grounded) p.stepPhase += Math.PI * 2 * cadence(travelled / dt) * dt;
     p.offset *= Math.exp(-dt * 15);
   }
-  return { add, remove, nearby, clear, floor, ground, ray, walk, climb, ledge, vault };
+  return {
+    add,
+    remove,
+    nearby,
+    canProne,
+    clear,
+    floor,
+    ground,
+    relief,
+    setRelief,
+    ray,
+    walk,
+    climb,
+    ledge,
+    vault,
+  };
 }
 export function location(p, plots) {
   const house = plots.find(

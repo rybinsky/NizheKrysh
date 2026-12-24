@@ -1,6 +1,7 @@
 import { stoneSurface } from './banks.js';
 import * as T from 'three';
 import { batch, group, mesh, box, rod, cyl, ring, basic, canvas } from './model.js';
+import { flames } from './hearth.js';
 import { fieldStand } from './fieldStand.js';
 import { halo, surface, wire as curve } from './textures.js';
 import { breeze } from './weather.js';
@@ -10,7 +11,7 @@ import { station } from './campaign.js';
 function banner(parent, x, y, z, material, length, width) {
   const shape = new T.PlaneGeometry(length, width, 11, 6);
   material.side = T.DoubleSide;
-  const sail = mesh(parent, shape, material, x + length * 0.5, y, z);
+  mesh(parent, shape, material, x + length * 0.5, y, z);
   const v = shape.attributes.position;
   const uv = shape.attributes.uv;
   return (t) => {
@@ -23,73 +24,6 @@ function banner(parent, x, y, z, material, length, width) {
     }
     v.needsUpdate = true;
     shape.computeVertexNormals();
-  };
-}
-// Closed rings taper into moving tips. Colour falls off toward the top of
-// each flame, exposing the gaps between the logs from every viewing angle.
-function flames(pit) {
-  const count = 12,
-    levels = 7,
-    sides = 7;
-  const geometry = new T.BufferGeometry();
-  const position = new T.BufferAttribute(new Float32Array(count * levels * sides * 3), 3).setUsage(
-    T.DynamicDrawUsage,
-  );
-  const colors = [],
-    indices = [];
-  for (let i = 0; i < count; i++)
-    for (let j = 0; j < levels; j++) {
-      const u = j / (levels - 1),
-        base = (i * levels + j) * sides;
-      for (let k = 0; k < sides; k++) {
-        const a = base + k,
-          b = base + ((k + 1) % sides);
-        if (j) indices.push(a, b, a - sides, a - sides, b, b - sides);
-        colors.push(2.8, 1.32 * (1 - u) ** 2, 0.21 * (1 - u) ** 4, 0.68 * (1 - u * u));
-      }
-    }
-  geometry.setIndex(indices);
-  geometry.setAttribute('position', position);
-  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 4));
-  const mat = new T.MeshBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    depthWrite: false,
-    blending: T.AdditiveBlending,
-    side: T.DoubleSide,
-    forceSinglePass: true,
-  });
-  const fire = mesh(pit, geometry, mat, 0, 0, 0);
-  fire.name = 'Пламя';
-  geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0.4, 0), 1);
-  const circle = Array.from({ length: sides }, (_, i) => [
-    Math.cos((2 * Math.PI * i) / sides),
-    Math.sin((2 * Math.PI * i) / sides),
-  ]);
-  return (t, heat) => {
-    mat.opacity = heat * 0.77;
-    for (let i = 0; i < count; i++) {
-      const phi = i * 2.4,
-        r = 0.304 * Math.sqrt(i / count);
-      const phase = t * (10 + 2 * Math.cos(phi)) + phi;
-      const height = heat * (0.51 - r * 0.59 + 0.068 * Math.sin(phase) + 0.03 * Math.cos(phase * 1.57));
-      for (let j = 0; j < levels; j++) {
-        const u = j / (levels - 1),
-          wave = phase - 6 * u;
-        const width = (1 - u) * (0.098 + 0.029 * Math.sin(wave) + 0.071 * Math.sin(u * Math.PI));
-        const x = r * Math.cos(phi) + u * (0.07 * Math.sin(wave) + u * 0.094 * breeze.gust.value);
-        const z = r * Math.sin(phi) + u * 0.064 * Math.cos(wave * 0.78);
-        for (let k = 0; k < sides; k++) {
-          position.setXYZ(
-            (i * levels + j) * sides + k,
-            x + circle[k][0] * width,
-            0.17 + u * height,
-            z + circle[k][1] * width,
-          );
-        }
-      }
-    }
-    position.needsUpdate = true;
   };
 }
 // Convection lifts the embers and the same gust driving the canvas carries
@@ -133,7 +67,7 @@ function firepit(pit) {
 
 export function encampment(scene, geo) {
   const root = group(scene, 0, 1.25, 0);
-  const pendant = fieldStand(root, geo, 38, 135);
+  const { pendant, yard } = fieldStand(root, geo, 38, 135);
   const mat = surface(3, 0x68503a),
     metal = surface(2, 0x453e36),
     wire = 0x242624;
@@ -209,8 +143,30 @@ export function encampment(scene, geo) {
   }
   const light = basic(0xffd386);
   light.color.multiplyScalar(2.5);
-  const bulbs = [],
+  const gold = halo(pit, 0, 0.4, 0, 2.42, 0xff6323, 0.8);
+  // The two festoons share one billboard draw. Only the opacity changes.
+  const glow = new T.MeshBasicMaterial({
+    map: gold.material.map,
+    color: 0xffba68,
+    transparent: true,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+    opacity: 0.4,
+  });
+  glow.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `
+      vec4 mvPosition=modelViewMatrix*vec4(instanceMatrix[3].xyz,1.);
+      mvPosition.xy+=position.xy;
+      gl_Position=projectionMatrix*mvPosition;
+    `,
+    );
+  };
+  const bulbs = new T.InstancedMesh(new T.PlaneGeometry(1.28, 1.28), glow, 20),
     glass = new T.SphereGeometry(0.071, 8, 7);
+  bulbs.count = 0;
+  root.add(bulbs);
   for (const [x, z, u, v] of [
     [30, 137, 44, 141],
     [30, 137, 31, 152],
@@ -226,17 +182,41 @@ export function encampment(scene, geo) {
       const [a, y, b] = loc(i);
       cyl(root, wire, a, y - 0.061, b, 0.043, 0.13);
       mesh(root, glass, light, a, y - 0.17, b, 0.89, 1.21, 0.89);
-      bulbs.push(halo(root, a, y - 0.16, b, 1.28, 0xffba68, 0.52));
+      bulbs.setMatrixAt(bulbs.count++, new T.Matrix4().makeTranslation(a, y - 0.16, b));
     }
   }
   batch(root);
-  const gold = halo(pit, 0, 0.4, 0, 2.42, 0xff6323, 0.8);
   const fire = new T.PointLight(0xff7f32, 9, 10, 1.5);
   fire.position.set(34, 1.75, 140);
   // Both lights stay in the scene to avoid GPU program changes at the cull radius.
   scene.add(fire, pendant);
-  const vapor = Array.from({ length: 8 }, () => halo(embers, 0, 0, 0, 1, 0xb8b4a7, 0.2));
   const cloth = surface(1, 0xc07a44);
+  // A stencilled pine over water, visible from both sides of the camp.
+  cloth.emissiveMap = canvas(512, 256, (c, w, h) => {
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#fff3cb';
+    c.strokeStyle = '#fff3cb';
+    c.lineWidth = 7;
+    c.beginPath();
+    c.arc(235, 123, 98, 0, Math.PI * 2);
+    c.stroke();
+    for (let j = 0; j < 3; j++) {
+      const y = 45 + j * 26,
+        half = 34 + j * 11;
+      c.beginPath();
+      c.moveTo(235, y);
+      c.lineTo(235 - half, y + 53);
+      c.lineTo(235 + half, y + 53);
+      c.fill();
+    }
+    c.fillRect(228, 136, 14, 25);
+    c.fillRect(176, 161, 118, 7);
+    c.fillRect(198, 177, 74, 6);
+    for (const y of [8, 244]) for (let x = 0; x < 512; x += 13) c.fillRect(x, y, 8, 2);
+  });
+  cloth.emissive.setHex(0xffedbd);
+  cloth.emissiveIntensity = 0.57;
   const flag = banner(root, 44, 3.59, 141, cloth, 1.75, 0.91);
   const cargo = group(root, 39.78, 1.6, 135);
   const tarp = surface(1, 0x7c885e);
@@ -267,6 +247,7 @@ export function encampment(scene, geo) {
     const distance = distanceTo(p, clearing);
     root.visible = distance < 195;
     embers.visible = distance <= 78;
+    yard.visible = distance < 123;
     const sky = breeze.darkness.value;
     const heat = 1 - 0.43 * breeze.squall.value;
     fire.intensity = heat * (8 + sky * 6 + Math.cos(t * 21) * 1.8 + Math.sin(t * 13));
@@ -277,17 +258,7 @@ export function encampment(scene, geo) {
     if (!embers.visible) return;
     burn(t, heat);
     sparks(t);
-    for (const b of bulbs) b.material.opacity = 0.37 + sky * 0.42;
-    gold.material.opacity = heat * (0.61 + 0.13 * Math.sin(18 * t));
-    vapor.forEach((o, i) => {
-      const u = (i * 0.583 + t * 0.236) % 1;
-      o.position.set(
-        u * (breeze.gust.value * 1.43 + 0.3 * Math.cos(i)),
-        0.71 + 3.94 * u,
-        0.32 * Math.sin(9 * u + i),
-      );
-      o.scale.setScalar(0.68 + 3.6 * u);
-      o.material.opacity = 0.176 * Math.sin(u * Math.PI);
-    });
+    glow.opacity = 0.37 + sky * 0.42;
+    gold.material.opacity = heat * (0.39 + 0.069 * Math.sin(18 * t));
   };
 }

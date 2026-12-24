@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { supportPlane } from './slope.js';
+import { halfTrack, axle } from './road.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mesh, box, group, rod, ball, canvas, TAU } from './model.js';
 import { halo } from './textures.js';
@@ -7,7 +9,6 @@ import { truckInterior } from './truckInterior.js';
 import { coachMaterials, coach } from './coach.js';
 const sides = [-1, 1],
   radius = 0.415,
-  axle = 1.33,
   rubber = 0x212121,
   iron = 0x434444,
   alloy = 0xb3b2a9,
@@ -58,12 +59,12 @@ function floorEffects(p) {
     polygonOffsetUnits: -3,
   });
   const ground = group(p);
-  const flat = new T.PlaneGeometry();
+  const flat = new T.PlaneGeometry(1, 1, 6, 10);
   const stamp = (x, z, w, d) => {
     mesh(ground, flat, shadow, x, 0.009, z, w, d).rotation.x = -Math.PI / 2;
   };
   stamp(0, 0, 3.36, 5.61);
-  for (const x of [-0.826, 0.826]) for (const s of sides) stamp(x, s * axle, 0.836, 1.16);
+  for (const x of [-halfTrack, halfTrack]) for (const s of sides) stamp(x, s * axle, 0.836, 1.16);
   bake(ground, null);
   const material = new T.MeshBasicMaterial({
     map: texture,
@@ -78,7 +79,27 @@ function floorEffects(p) {
     const pool = mesh(light, flat, material, s * 1.16, 0.016, -5.577, 3.58, 7.66);
     pool.rotation.set(-Math.PI / 2, s * -0.12, 0, 'YXZ');
   }
-  return light;
+  bake(light, null);
+  // Follow curved ground under the long headlight pools and all five
+  // shadow patches. Keep the untouched flat coordinates for the next pose.
+  const sheets = [ground, light].map((g) => {
+    const pos = g.children[0].geometry.attributes.position;
+    pos.setUsage(T.DynamicDrawUsage);
+    return { pos, base: pos.array.slice() };
+  });
+  let oldX, oldZ, oldYaw;
+  return (car, plane, on) => {
+    light.visible = !!on;
+    if (car.x === oldX && car.z === oldZ && car.yaw === oldYaw) return;
+    oldX = car.x;
+    oldZ = car.z;
+    oldYaw = car.yaw;
+    for (const { pos, base } of sheets) {
+      for (let i = 0; i < pos.count; i++)
+        pos.setY(i, base[i * 3 + 1] + plane.offset(pos.getX(i), pos.getZ(i)));
+      pos.needsUpdate = true;
+    }
+  };
 }
 
 function suspension(p) {
@@ -98,7 +119,7 @@ function suspension(p) {
 
 // Short-lived world-space dust, expanded by the tyre's slip direction.
 // The pool is entirely idle on asphalt after the last puff disperses.
-function dustTrail(scene) {
+function dustTrail(scene, sample) {
   const n = 72,
     positions = new Float32Array(n * 3);
   const opacity = new Float32Array(n),
@@ -142,8 +163,8 @@ function dustTrail(scene) {
         const x = (i % 2 ? 1 : -1) * (0.773 + 0.124 * Math.random());
         const z = Math.sign(car.speed) * (axle + Math.random() * 0.26);
         positions[i * 3] = car.x + x * cs - z * sn;
-        positions[i * 3 + 1] = car.y + 0.11;
         positions[i * 3 + 2] = car.z + x * sn + z * cs;
+        positions[i * 3 + 1] = sample(positions[i * 3], positions[i * 3 + 2]) + 0.11;
         velocity[i * 2] = x * cs + 0.52;
         velocity[i * 2 + 1] = x * sn + 0.17;
         opacity[i] = 0.64 + 0.36 * Math.random();
@@ -164,7 +185,7 @@ function dustTrail(scene) {
   };
 }
 
-export function truckArt(scene, probe, pickup = false) {
+export function truckArt(scene, probe, pickup = false, sample = () => 1.25) {
   const m = coachMaterials(probe, pickup),
     chassis = group(scene),
     body = new T.Group(),
@@ -187,7 +208,7 @@ export function truckArt(scene, probe, pickup = false) {
   const wheels = [];
   for (const s of sides)
     for (const e of sides) {
-      const turn = group(chassis, s * 0.826, radius, e * axle);
+      const turn = group(chassis, s * halfTrack, radius, e * axle);
       const roll = group(turn);
       const rim = tyre.clone();
       rim.rotation.y = (s * Math.PI) / 2;
@@ -199,13 +220,14 @@ export function truckArt(scene, probe, pickup = false) {
     rear: halo(body, s * 0.75, 0.79, 1.963, 0.603, 0xff270a, 0.28),
   }));
   const pools = floorEffects(chassis);
-  const dust = dustTrail(scene);
+  const dust = dustTrail(scene, sample);
   let spin = 0;
   function animate(car, t, dt, brake, asphalt, lightsOn, driving = false) {
     cabinTick(driving, car.steer, t, dt);
     if (driving) scene.userData.seatDriver = cabinTick.seatDriver;
-    chassis.position.set(car.x, car.y, car.z);
-    chassis.rotation.y = -car.yaw;
+    const plane = supportPlane(sample, car, axle, halfTrack);
+    chassis.position.set(car.x, plane.y, car.z);
+    chassis.rotation.set(plane.pitch, -car.yaw, plane.roll, 'YXZ');
     const rough = T.MathUtils.smoothstep(Math.abs(car.speed), 0, 6) * (asphalt ? 0.16 : 1);
     pivot.position.y = 0.82 + rough * (Math.sin(t * 19) + 0.6 * Math.sin(t * 32)) * 0.013;
     pivot.rotation.set(
@@ -216,12 +238,14 @@ export function truckArt(scene, probe, pickup = false) {
     );
     spin = (spin - (dt * car.speed) / radius) % TAU;
     for (const wheel of wheels) {
+      const hub = wheel.turn.position;
+      hub.y = radius + plane.offset(hub.x, hub.z);
       wheel.turn.rotation.y = wheel.front ? -car.steer : 0;
       wheel.roll.rotation.x = spin;
     }
     m.head.emissiveIntensity = lightsOn ? 2.96 : 0;
     m.rear.emissiveIntensity = brake ? 2.06 : lightsOn ? 0.46 : 0.034;
-    pools.visible = !!lightsOn;
+    pools(car, plane, lightsOn);
     for (const { front, rear } of lights) {
       front.visible = !!lightsOn;
       rear.visible = !!(brake || lightsOn);

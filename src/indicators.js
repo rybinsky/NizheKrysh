@@ -1,3 +1,4 @@
+import { lowerBody } from './stance.js';
 import { Vector3 } from 'three';
 
 // Images and text are projected from the same view as the crosshair.
@@ -19,7 +20,7 @@ export function indicators(host, cam, geo, people, bots) {
       const visible = [];
       // Keep tags on the visible side of the shoulder camera. A distant
       // hostile's marker on the player's head looks like incoming damage.
-      hero.set(p.x, p.y + 1.84 - (p.duck || 0) * 0.46, p.z).project(cam);
+      hero.set(p.x, p.y + 1.84 - lowerBody(p), p.z).project(cam);
       const avoidHero = p.third && !p.driving && !p.swimming && hero.z > 0 && hero.z < 1;
       for (const { a, el, title } of list) {
         const focus = fight.focus === a,

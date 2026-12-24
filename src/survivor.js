@@ -1,3 +1,5 @@
+import { supportPlane } from './slope.js';
+import { crawlPose } from './crawl.js';
 import { footing } from './footing.js';
 import { motionLayer } from './motionLayer.js';
 import * as T from 'three';
@@ -69,6 +71,7 @@ export function survivor(scene, geo) {
       len = clamp(d.length(), 0.05, 0.534);
     d.normalize();
     const pole = v(s * (0.65 + 0.65 * elbow), -1 + 0.71 * elbow, 0.35 + 0.46 * elbow);
+    if (elbow < 0) pole.lerp(v(s * 0.23, -1, 0), -elbow);
     pole.addScaledVector(d, -pole.dot(d)).normalize();
     const along = (0.262 ** 2 - 0.278 ** 2 + len * len) / (2 * len);
     point(
@@ -80,6 +83,7 @@ export function survivor(scene, geo) {
     point(b, c, target.clone().sub(local(b)), weight);
     if (j[side + 'HandMiddle1']) point(c, j[side + 'HandMiddle1'], v(-s * 0.19, -0.15, -1), weight);
   }
+  const crawl = crawlPose(root, body, j, geo, local, point);
   const feet = footing(geo, root, body, j);
   const travel = motionLayer(j, body, local);
   const balance = momentum(root, j);
@@ -116,7 +120,14 @@ export function survivor(scene, geo) {
     if (shadow.visible) {
       shadow.position.set(p.x, surfaceY + 0.017, p.z);
       shadow.material.opacity = 0.72 * (1 - T.MathUtils.smoothstep(gap, 0, 1.65));
-      shadow.scale.setScalar(1 + 0.22 * gap);
+      const scale = 1 + 0.22 * gap;
+      shadow.scale.set(scale, scale + 1.47 * (p.low || 0), 1);
+      const yaw = p.low ? p.crawlYaw : p.yaw;
+      if (geo?.relief && Math.abs(geo.relief(p.x, p.z) - surfaceY) < 0.001) {
+        const plane = supportPlane(geo.relief, { x: p.x, z: p.z, yaw }, 0.28, 0.18);
+        shadow.rotation.set(plane.pitch, -yaw, plane.roll, 'YXZ');
+        shadow.rotateX(-Math.PI / 2);
+      } else shadow.rotation.set(-Math.PI / 2, -yaw, 0, 'YXZ');
     }
     if (!root.visible) {
       feet.reset();
@@ -138,14 +149,15 @@ export function survivor(scene, geo) {
     const swing = motion.guard,
       reload = Math.sin(Math.PI * fight.loading);
     const free =
+      !p.low &&
       (swim || !gun || (aim < 0.01 && fight.kick < 0.01 && step > 3.6)) &&
       !fight.swing &&
       !climb &&
       step > 0.22;
-    const target = p.roll ? p.roll.yaw : free ? Math.atan2(p.vx, -p.vz) : p.yaw;
+    const target = p.low ? p.crawlYaw : p.roll ? p.roll.yaw : free ? Math.atan2(p.vx, -p.vz) : p.yaw;
     if (heading === null) heading = target;
     const turn = delta(target - heading) * (1 - Math.exp(-dt * (p.roll ? 29 : gun && !free ? 28 : 13)));
-    heading = delta(heading + turn);
+    heading = p.low ? p.crawlYaw : delta(heading + turn);
     // The hips bank into a curve, the gaze leads the shoulders. Use angular
     // speed in the running frame so rotating the camera in place stays level.
     const running = free && p.grounded && !p.roll && !boat && !swim;
@@ -168,7 +180,7 @@ export function survivor(scene, geo) {
     if (!boat) balance(p, dt, running, aim);
     const fist = Math.max(guard, swing);
     const loose = 0.14 + 0.24 * T.MathUtils.smoothstep(step, 1.6, 5.2);
-    if (swim || p.roll) curl(dt, 0, 0);
+    if (swim || p.roll || (p.low && !gun)) curl(dt, 0, 0);
     else if (boat || climb || fight.fishing) curl(dt, 0.56, 0.65);
     else if (gun) curl(dt, 0.72 - 0.47 * reload, 0.85, 0.32 + 0.19 * fight.kick);
     else if (held === 'axe') curl(dt, loose, 0.88);
@@ -259,9 +271,33 @@ export function survivor(scene, geo) {
     const low = (p.duck || 0) * 0.46;
     if (low > 0.001) {
       body.position.y -= low;
-      j.Spine.rotateX(0.13 * p.duck);
+      // Carry the pack forward over the planted boots in a squat.
+      const turn = Q().setFromAxisAngle(v(1, 0, 0), -0.325 * p.duck);
+      const ref = root.getWorldQuaternion(Q()).invert().multiply(j.Spine.parent.getWorldQuaternion(Q()));
+      j.Spine.quaternion.premultiply(ref.clone().invert().multiply(turn).multiply(ref));
+      lookAt(0, p.pitch, 0.76 * p.duck);
+      if ((p.low || 0) < 0.5 && held === 'fists' && !guard && !fight.swing) {
+        for (const s of [-1, 1]) {
+          const sway = 0.077 * Math.sin(p.stepPhase) * s * clamp(step, 0, 1);
+          arm(
+            s < 0 ? 'Left' : 'Right',
+            v(s * 0.313, 0.642, -0.37 + sway),
+            0.9 * p.duck * (1 - T.MathUtils.smoothstep(p.low || 0, 0.13, 0.5)),
+          );
+        }
+      }
     }
-    feet.place(p, dt, stride, direction, strafe);
+    if (!(p.low >= 1)) feet.place(p, dt, stride, direction, strafe);
+    else feet.reset();
+    if (p.low) {
+      crawl(p, t, dt, gun, aim);
+      guard = 0;
+      strafe = 0;
+      if (!gun) {
+        gear.visible = false;
+        return;
+      }
+    }
     if (fight.fishing) {
       gear.visible = false;
       arm('Right', v(0.19, 1.24 - low, -0.38), 1);
@@ -289,10 +325,19 @@ export function survivor(scene, geo) {
       grip.z += 0.022 * lateral;
       grip.y += 0.049 * bounce + body.position.y - 0.27 * lower;
       grip.y += Math.sin(p.pitch) * lift * (long ? 0.195 : 0.355);
-      arm('Right', grip, 1);
+      if (p.low) {
+        const shoulder = local(j.RightArm);
+        const y = shoulder.y - 0.078 + lift * 0.029 + 0.019 * fight.kick - 0.06 * reload;
+        grip.lerp(v(0.182, y, shoulder.z - (long ? 0.221 : 0.341) + 0.044 * fight.kick), p.low);
+      }
+      arm('Right', grip, 1, -(p.low || 0));
       gear.position.copy(local(j.RightHand)).add(v(-0.01, 0.013, -0.05));
       gear.rotation.set(
-        pitch + 0.052 * bounce,
+        T.MathUtils.lerp(
+          pitch + 0.052 * bounce,
+          clamp(p.pitch * lift + fight.kick * 0.13, -0.16, 0.56),
+          p.low || 0,
+        ),
         0.028 + reload * 0.46 + 0.034 * lateral,
         -reload * 0.73 - 0.058 * lateral,
         'YXZ',
@@ -301,7 +346,12 @@ export function survivor(scene, geo) {
       const left = v(-0.065, 0.006 - 0.21 * reload, long ? -0.268 + pump + 0.17 * reload : 0.063)
         .applyQuaternion(gear.quaternion)
         .add(gear.position);
-      arm('Left', left, 1);
+      if (p.low) {
+        left.x -= 0.067 * p.low;
+        left.z += (long ? 0.116 : 0.015) * p.low;
+        left.y += p.low * 0.13 * reload;
+      }
+      arm('Left', left, 1, -(p.low || 0));
     } else {
       const { side, cock, reach: extension, follow, drive, impact } = motion;
       const sight = clamp(p.pitch, -0.72, 0.65);

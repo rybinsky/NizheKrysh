@@ -2,8 +2,9 @@ import { groundCover, woodlandMaterials } from './botany.js';
 import { forest, grassTuft, shrubModel } from './woodland.js';
 import * as T from 'three';
 import { group, box, mesh, cyl, rod, canvas, basic, batch, v } from './model.js';
-import { photo, surface } from './textures.js';
-import { breeze } from './weather.js';
+import { surface } from './textures.js';
+import { gravel } from './groundSurface.js';
+export { gravel };
 
 const hill = 1.25;
 const sides = [-1, 1];
@@ -145,77 +146,7 @@ function groundMaterial(random, solids) {
     }
     c.putImageData(pixels, 0, 0);
   });
-  return gravel(map, 94, 19);
-}
-
-export function gravel(map, tilesX, tilesZ) {
-  const grit = photo('surfaces', 1).clone();
-  grit.wrapS = grit.wrapT = T.MirroredRepeatWrapping;
-  grit.repeat.set(tilesX, tilesZ);
-  grit.needsUpdate = true;
-  const maps = [
-    'leaves_diff',
-    'leaves_nor_gl',
-    'leaves_rough',
-    'rocky_terrain_02_diff',
-    'rocky_terrain_02_nor_gl',
-  ].map((id) => {
-    const q = photo(id);
-    q.wrapS = q.wrapT = T.RepeatWrapping;
-    if (!id.endsWith('_diff')) q.colorSpace = T.NoColorSpace;
-    return { value: q };
-  });
-  const m = new T.MeshStandardMaterial({ map, bumpMap: grit, bumpScale: 0.038, roughness: 0.93 });
-  m.userData.roadSurface = true;
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms.rainLevel = breeze.squall;
-    [
-      sh.uniforms.forestColor,
-      sh.uniforms.forestNormal,
-      sh.uniforms.forestRough,
-      sh.uniforms.mossMap,
-      sh.uniforms.mossNormal,
-    ] = maps;
-    sh.fragmentShader =
-      'uniform sampler2D forestColor,forestNormal,forestRough,mossMap,mossNormal; uniform float rainLevel;\n' +
-      sh.fragmentShader
-        .replace(
-          '#include <map_fragment>',
-          `
-     #include <map_fragment>
-     vec3 dirt=texture2D(bumpMap,vBumpMapUv).rgb;
-     vec3 dust=texture2D(bumpMap,vBumpMapUv*3.65+dirt.gb*.09).rgb;
-     float tint=diffuseColor.g-diffuseColor.b;
-     float organic=smoothstep(.008,.05,tint)*(1.-smoothstep(30.,78.,length(vViewPosition)));
-     vec2 forestUV=vBumpMapUv*.8+vec2(dirt.g,dirt.r)*.016;
-     vec3 leaf=texture2D(forestColor,forestUV).rgb;
-     vec2 mossUV=vBumpMapUv*.41+dust.rg*.017;
-     float moss=.66*smoothstep(.29,.63,dirt.r*.52+.21*dust.g+sin(mossUV.x*2.15+mossUV.y)*.16+.08);
-     leaf=mix(leaf,texture2D(mossMap,mossUV).rgb*vec3(1.72,1.94,1.8),moss);
-     float variation=texture2D(forestRough,forestUV).g;
-     float wet=rainLevel*(1.-smoothstep(.24,.57,dirt.g*.61+dust.r*.26));
-     diffuseColor.rgb*=mix(.57,1.35,dirt.r)*mix(.65,1.33,dust.r)*(1.-.39*wet);
-     diffuseColor.rgb=mix(diffuseColor.rgb,leaf*vec3(.78,.89,.72)*(.53+3.1*diffuseColor.g)*(1.-.42*rainLevel),.8*organic);
-   `,
-        )
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `
-     #include <roughnessmap_fragment>
-     roughnessFactor=mix(mix(.92,.19,wet),variation*(1.-rainLevel*.4),organic);
-   `,
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `
-     #include <normal_fragment_maps>
-     vec2 tilt=mix(texture2D(forestNormal,forestUV).xy,texture2D(mossNormal,mossUV).xy,moss);
-     tilt=(tilt*2.-1.)*.83*organic;
-     normal=normalize(normal+mat3(viewMatrix)*vec3(tilt.x,0.,-tilt.y));
-   `,
-        );
-  };
-  return m;
+  return gravel(map);
 }
 
 export function upland(scene) {

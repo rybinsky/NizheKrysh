@@ -43,29 +43,47 @@ export function motionLayer(j, body, local) {
     a = new Quaternion(),
     b = new Quaternion();
   const hips = local(j.Hips);
-  function sample(clip, frame, weight, upper = true) {
+  let armGain = 1;
+  function sample(clip, frame, weight, upper = 1, armsAt = frame) {
     if (!weight) return;
     const i = Math.floor(frame),
       t = frame - i;
     const left = clip[i],
       right = clip[Math.min(i + 1, clip.length - 1)];
+    const armIndex = Math.floor(armsAt);
+    const before = clip[armIndex],
+      after = clip[Math.min(armIndex + 1, clip.length - 1)];
     const y = local(j.Hips).y;
     for (let k = 0; k < bones.length; k++) {
-      if (!upper && ((k >= 6 && k < 10) || (k >= 13 && k < 17))) continue;
+      const arm = (k >= 6 && k < 10) || (k >= 13 && k < 17);
+      const blend = arm ? weight * upper : weight;
+      if (!blend) continue;
       const idx = 1 + 4 * k;
-      a.fromArray(left, idx).slerp(b.fromArray(right, idx), t);
-      bones[k].quaternion.slerp(a, weight);
+      if (arm) a.fromArray(before, idx).slerp(b.fromArray(after, idx), armsAt - armIndex);
+      else a.fromArray(left, idx).slerp(b.fromArray(right, idx), t);
+      bones[k].quaternion.slerp(a, blend);
     }
     body.position.y += weight * (hips.y + lerp(left[0], right[0], t) - y);
   }
   return function pose(p, phase, weight, arms) {
     // Preserve the moving base pose under takeoff and recovery. Fading a
     // landing into the slow clip and then switching to sprint pops the knee.
-    const running = smoothstep(p.speed, 2.25, 4.7);
+    const gait = body.userData.gait;
+    const running = gait ? gait.run : smoothstep(p.speed, 2.25, 4.7);
+    const speed = gait ? gait.speed : p.speed;
+    armGain = lerp(armGain, arms ? 1 : 0, gait ? 1 - Math.exp(-gait.dt * 29) : 1);
     // Fade a running stride as the knees bend. The crouch button changes
     // immediately, while the capsule and the pelvis are still descending.
+    // Compress ground contact for the legs only. A sprinting arm swings
+    // through mid-stance without the sudden acceleration required by the boot.
     if (running && !p.roll)
-      sample(run, runPhase(phase, p.speed) * (run.length - 1), running * 0.94 * (1 - (p.duck || 0)), arms);
+      sample(
+        run,
+        runPhase(phase, speed) * (run.length - 1),
+        running * 0.94 * (1 - (p.duck || 0)),
+        armGain,
+        phase * (run.length - 1),
+      );
     if (p.roll) {
       const u = p.roll.u;
       sample(curves.roll, 120 * u, smoothstep(u, 0, 0.115) * (1 - smoothstep(u, 0.8, 1)));

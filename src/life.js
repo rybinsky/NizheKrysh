@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { bodyContact } from './stance.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { inhabitant } from './actors.js';
@@ -394,16 +395,17 @@ function stroll(a, p, t, dt, geo) {
     const yaw = facingPlayer ? Math.atan2(x - p.x, z - p.z) : Math.PI;
     root.rotation.y += clamp(delta(yaw - root.rotation.y), -dt * 4, dt * 4);
   }
-  const gap = distance(a, p);
+  const contact = bodyContact(p, a);
+  const gap = distance(a, contact);
   if (sameLevel && gap < 0.64) {
-    const nx = gap > 0.001 ? (p.x - a.x) / gap : Math.cos(p.yaw),
-      nz = gap > 0.001 ? (p.z - a.z) / gap : Math.sin(p.yaw);
+    const nx = gap > 0.001 ? (contact.x - a.x) / gap : Math.cos(p.yaw),
+      nz = gap > 0.001 ? (contact.z - a.z) / gap : Math.sin(p.yaw);
     const room = 0.64 - gap;
     const ux = p.x + nx * room,
       uz = p.z + nz * room;
     if (
       geo &&
-      geo.clear(ux, p.y, uz) &&
+      (p.low ? geo.canProne(p, ux, p.y, uz, p.crawlYaw) : geo.clear(ux, p.y, uz)) &&
       (!p.grounded || Math.abs(geo.floor(ux, uz, p.y + 0.06) - p.y) < 0.14)
     ) {
       p.x = ux;

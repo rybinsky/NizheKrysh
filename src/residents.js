@@ -21,6 +21,7 @@ function garments(root, woman, material) {
   });
   const p = [],
     col = [],
+    armband = [],
     uv = [],
     joint = [],
     weight = [],
@@ -34,9 +35,10 @@ function garments(root, woman, material) {
     brass = 0xb09a70,
     band = woman ? 0xcc9966 : 0xa49373;
   const cloth = (c) => new T.Color(c);
-  function vertex(a, c, u, v, b, b2 = b, w = 0) {
+  function vertex(a, c, u, v, b, b2 = b, w = 0, front = false, trim = false) {
     p.push(a.x, a.y, a.z);
     col.push(c.r, c.g, c.b);
+    armband.push(trim);
     // Front projection follows the centre zip even as the torso bends.
     // Side and rear pieces use separate portions of the fabric atlas.
     let tile = 3,
@@ -46,7 +48,7 @@ function garments(root, woman, material) {
       tile = 1;
     }
     if (/Thigh|Shin/.test(b)) tile = 2;
-    if (!/^[lr]/.test(b) && a.y > 0.96 && a.y < 1.53 && a.z > -0.019) {
+    if (front) {
       tile = 0;
       tx = 0.5 + a.x * 2;
       ty = (a.y - 0.95) / 0.598;
@@ -56,7 +58,7 @@ function garments(root, woman, material) {
     joint.push(indices[b], indices[b2], 0, 0);
     weight.push(1 - w, w, 0, 0);
   }
-  function loft(rows, segments = 18, wrinkle = 0.003) {
+  function loft(rows, segments = 18, wrinkle = 0.003, torso = false) {
     for (let i = 0; i < rows.length; i++) {
       const [at, rx, rz, b, c, b2 = b, w = 0, dir = vec(0, 1, 0)] = rows[i];
       const right = vec()
@@ -64,8 +66,10 @@ function garments(root, woman, material) {
           .normalize(),
         forward = vec().crossVectors(right, dir).normalize();
       const tone = cloth(c);
+      const scarf = !torso && b === 'neck';
+      const shade = scarf ? [0.68, 0.97, 0.79, 1.09, 0.81, 1.03, 0.84, 1.12, 0.69][i] : 1;
       for (let j = 0; j <= segments; j++) {
-        const a = (j * Math.PI * 2) / segments,
+        const a = (j * Math.PI * 2) / segments + (scarf ? Math.PI / 2 : 0),
           fold =
             wrinkle *
             (Math.sin(a * 5 + i * 1.6) +
@@ -76,14 +80,21 @@ function garments(root, woman, material) {
           .addScaledVector(right, (rx + fold) * Math.sin(a))
           .addScaledVector(forward, (rz + fold) * Math.cos(a));
         const k = p.length / 3;
+        if (scarf) {
+          // The wrapped scarf sags across the clavicle and bunches at one side.
+          point.y += 0.009 * Math.sin(a + 0.5 * i) + 0.005 * Math.sin(a * 3.0 + 0.28 * i);
+          point.z += 0.008 * Math.cos(a) * (1 + Math.sin(a * 3 + i * 0.62));
+        }
         vertex(
           point,
-          tone.clone().multiplyScalar(1 + fold * 12),
+          tone.clone().multiplyScalar((1 + fold * 12) * shade),
           j / segments,
           i / (rows.length - 1),
           b,
           b2,
           w,
+          torso && i >= 5 && Math.cos(a) >= -0.001,
+          c === band,
         );
         if (i && j) faces.push(k - segments - 2, k - segments - 1, k - 1, k - 1, k - segments - 1, k);
       }
@@ -139,7 +150,51 @@ function garments(root, woman, material) {
     ]),
     32,
     0.0052,
+    true,
   );
+  // The bellows pocket and storm flap reuse points on the front of the
+  // jacket. Interpolate their skin weights, so both follow a bent torso.
+  const shell = (row, x) => vec().fromArray(p, (row * 33 + x) * 3);
+  const pocket = [
+    [12, 0.003, lining],
+    [12.07, 0.009, coat],
+    [12.22, 0.014, coat],
+    [12.72, 0.016, coat],
+    [13.04, 0.013, coat],
+    [13.16, 0.011, lining],
+    [13.19, 0.022, lining],
+    [13.24, 0.024, coat],
+    [13.53, 0.017, coat],
+    [13.65, 0.008, coat],
+    [13.69, 0.002, lining],
+  ];
+  for (const [i, [tier, depth, tint]] of pocket.entries()) {
+    for (let k = 0; k <= 6; k++) {
+      const column = 1 + k * 0.5,
+        x = Math.floor(column),
+        row = Math.floor(tier);
+      const sample = (r) => shell(r, x).lerp(shell(r, x + 1), column - x);
+      const pt = sample(row).lerp(sample(row + 1), tier - row);
+      const edge = k === 0 || k === 6;
+      pt.z += edge ? 0.002 : depth;
+      if (i > 4 && i < 8) pt.y -= 0.008 * Math.sin((k * Math.PI) / 6);
+      const idx = p.length / 3;
+      vertex(
+        pt,
+        cloth(tint).multiplyScalar(edge ? 0.91 : 1.04),
+        k / 8,
+        i / 12,
+        'chest',
+        'abdomen2',
+        0.33 * Math.max(0, 13 - tier),
+      );
+      if (i && k) faces.push(idx - 8, idx - 7, idx - 1, idx - 1, idx - 7, idx);
+    }
+  }
+  const button = shell(13, 2).lerp(shell(13, 3), 0.5);
+  patch('chest', button.x, button.y + 0.022, button.z + 0.023, 0.014, 0.015, 0.006, brass, 0, 0.38);
+  patch('chest', 0, 1.389, 0.14, 0.014, 0.026, 0.009, brass);
+  patch('chest', 0.002, 1.365, 0.148, 0.011, 0.033, 0.006, strap, 0.14);
   loft(
     [
       [1.469, 0.115, 0.112],
@@ -152,7 +207,7 @@ function garments(root, woman, material) {
       [1.585, 0.103, 0.085],
       [1.577, 0.052, 0.054],
     ].map(([y, r, d]) => [vec(0, y, -0.036), r * 0.91, d * 0.93, 'neck', woman ? 0x675b4e : 0x6f5446]),
-    22,
+    38,
     0.003,
   );
   loft(
@@ -170,6 +225,9 @@ function garments(root, woman, material) {
   for (const side of [-1, 1]) {
     const s = side === 1 ? 'l' : 'r';
     patch('hip', side * 0.101, 0.957, 0.123, 0.022, 0.076, 0.022, strap, 0, side * 0.42);
+    // Reinforced belt loops stay against the leather at the lower back.
+    patch('hip', side * 0.087, 0.95, -0.168, 0.025, 0.074, 0.014, jeans, 0, -side * 0.32);
+    patch('hip', side * 0.164, 0.95, -0.117, 0.025, 0.074, 0.014, jeans, 0, -side * 0.83);
     // Join sleeve and trouser sections across the joint. Both halves meet
     // at one shared ring whose skin weights blend with the flexion.
     let proximal;
@@ -230,8 +288,14 @@ function garments(root, woman, material) {
       [-0.107, 0.087, 0.089, lining],
       [0, 0.092, 0.096, lining],
       [0.135, 0.094, 0.092, coat],
-      [0.177, 0.095, 0.093, band],
-      [0.406, 0.091, 0.088, band],
+      [0.166, 0.097, 0.095, lining],
+      [0.177, 0.098, 0.096, band],
+      [0.219, 0.097, 0.095, band],
+      [0.23, 0.096, 0.094, lining],
+      [0.249, 0.095, 0.093, band],
+      [0.37, 0.094, 0.092, band],
+      [0.406, 0.093, 0.09, band],
+      [0.416, 0.092, 0.089, lining],
       [0.441, 0.088, 0.086, coat],
       [0.66, 0.084, 0.077, coat],
       [0.82, 0.079, 0.073, coat, 0.14],
@@ -246,6 +310,10 @@ function garments(root, woman, material) {
       [0.61, 0.06, 0.058, coat],
       [0.77, 0.054, 0.052, coat],
       [0.809, 0.057, 0.055, lining],
+      [0.848, 0.056, 0.055, lining],
+      [0.872, 0.058, 0.057, strap],
+      [0.92, 0.054, 0.052, strap],
+      [0.945, 0.05, 0.05, lining],
       [0.96, 0.049, 0.048, lining],
       [1, 0.034, 0.039, lining, 0.23],
     ]);
@@ -303,6 +371,31 @@ function garments(root, woman, material) {
       [1.11, 0.07, 0.074, jeans, 0.77],
     ]);
     const thigh = bones[s + 'Thigh'].clone().lerp(bones[s + 'Shin'], 0.45);
+    const seat = bones[s + 'Thigh'].clone().lerp(bones[s + 'Shin'], 0.29);
+    patch(
+      s + 'Thigh',
+      seat.x,
+      seat.y,
+      seat.z - 0.095,
+      0.125,
+      0.126,
+      0.021,
+      jeans,
+      side * 0.072,
+      -side * 0.08,
+    );
+    patch(
+      s + 'Thigh',
+      seat.x,
+      seat.y + 0.048,
+      seat.z - 0.106,
+      0.126,
+      0.022,
+      0.012,
+      lining,
+      side * 0.072,
+      -side * 0.08,
+    );
     patch(s + 'Thigh', thigh.x + side * 0.078, thigh.y, thigh.z, 0.033, 0.144, 0.124, jeans, side * 0.15);
     patch(
       s + 'Thigh',
@@ -350,6 +443,7 @@ function garments(root, woman, material) {
     ['position', p, 3],
     ['uv', uv, 2],
     ['color', col, 3],
+    ['trim', armband, 1],
     ['skinWeight', weight, 4],
   ])
     g.setAttribute(key, new T.Float32BufferAttribute(array, size));
@@ -383,13 +477,13 @@ export function fabric(jacket) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.fabricWater = water;
     shader.vertexShader =
-      'varying vec3 garmentPoint;\n' +
+      'varying vec3 garmentPoint; attribute float trim; varying float tape;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\n garmentPoint=position;',
+        '#include <begin_vertex>\n garmentPoint=position; tape=trim;',
       );
     shader.fragmentShader =
-      'varying vec3 garmentPoint; uniform float fabricWater;\n' +
+      'varying vec3 garmentPoint; varying float tape; uniform float fabricWater;\n' +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -403,13 +497,21 @@ export function fabric(jacket) {
           float mud = 1.-smoothstep(.032,.21,h + clamp(grain-.25,-.2,.21)*.46);
           float knee = (1.-smoothstep(.04,.136,abs(h-.53))) * smoothstep(.012,.086,garmentPoint.z);
           float absorbed = fabricWater*(1.-.22*smoothstep(.08,.54,grain));
-          diffuseColor.rgb *= (1.+.21*knee-.34*absorbed);
+          // Pairs of lockstitches border the zip. Fade subpixel threads
+          // before they start sparkling when an actor moves in the distance.
+          float placket = abs(garmentPoint.x);
+          float line = abs(abs(placket-.022)-.0027);
+          float fibre = (1.-smoothstep(.00035,.00145,line)) * smoothstep(.002,.006,fract(h*126.)*.01);
+          float detail = 1.-smoothstep(.00065,.0026,fwidth(placket));
+          float chest = smoothstep(.085,.12,garmentPoint.z)*smoothstep(1.,1.05,h)*(1.-smoothstep(1.36,1.4,h));
+          diffuseColor.rgb *= (1.+.21*knee-.34*absorbed+.12*tape);
+          diffuseColor.rgb += vec3(.13,.106,.075)*fibre*detail*chest;
           diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.078,.052,.032)*(.4+grain),.59*mud);`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-          roughnessFactor = clamp(roughnessFactor-.23*leather-.31*absorbed+.12*(grain-.3),.29,.95);`,
+          roughnessFactor = clamp(roughnessFactor-.23*leather-.24*tape-.31*absorbed+.12*(grain-.3),.29,.95);`,
         )
         .replace(
           '#include <opaque_fragment>',

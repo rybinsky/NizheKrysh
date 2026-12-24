@@ -6,7 +6,7 @@ import { wire, surface, photo } from './textures.js';
 
 // Many rounded panels and curved seams, one draw per material. All transforms
 // are relative to the attachment, so the result still follows its bone.
-function stitch(root) {
+export function stitch(root) {
   const panels = new Map();
   for (const child of root.children) {
     if (!child.isMesh) continue;
@@ -35,7 +35,7 @@ export function pack(root, chest) {
   const panels = [];
   const cloth = (color) => {
     const m = new T.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.024, color, roughness: 0.74 });
-    m.color.multiplyScalar(2.55);
+    m.color.multiplyScalar(3.05);
     panels.push([m, m.color.clone()]);
     return m;
   };
@@ -165,6 +165,46 @@ export function pack(root, chest) {
   }
   ring(g, steel, 0.083, -0.158, 0.157, 0.022, 0.004).scale.y = 1.48;
   rod(g, ochre, [0.104, -0.177, 0.157], [0.104, -0.151, 0.157], 0.0065);
+  // Rescue cord tied in a butterfly coil around the outer webbing.
+  // Wind it in 3D so the loose end and the crossings cast real shadows.
+  for (let n = 0; n < 5; n++) {
+    const x = 0.165 + n * 0.003,
+      r = 0.021 + 0.003 * n;
+    const y = -0.096 - 0.004 * n,
+      z = 0.117 + 0.006 * n;
+    wire(
+      g,
+      n === 2 ? canvasMat : ochre,
+      [
+        [x, y, 0.143],
+        [x - r, y + 0.062, z],
+        [x - 0.011, y + 0.091, z - 0.008],
+        [x + 0.012, y + 0.093, z - 0.008],
+        [x + r, y + 0.063, z],
+        [x, y, 0.139],
+        [x - r, y - 0.062, z + 0.003],
+        [x - 0.011, y - 0.099, z - 0.003],
+        [x + 0.012, y - 0.101, z - 0.004],
+        [x + r, y - 0.058, z + 0.005],
+        [x, y, 0.143],
+      ],
+      0.0054,
+    );
+  }
+  soft(webbing, 0.168, -0.099, 0.119, 0.078, 0.032, 0.086, 0.014);
+  box(g, steel, 0.17, -0.098, 0.163, 0.03, 0.018, 0.004);
+  box(g, edging, 0.17, -0.098, 0.166, 0.019, 0.009, 0.003);
+  wire(
+    g,
+    ochre,
+    [
+      [0.167, -0.09, 0.129],
+      [0.197, -0.069, 0.114],
+      [0.21, -0.045, 0.084],
+      [0.211, -0.02, 0.046],
+    ],
+    0.005,
+  );
   stitch(g);
   // Keep expedition hardware in its own batch so it can be unequipped.
   const cargo = group(g);

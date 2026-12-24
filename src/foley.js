@@ -34,7 +34,7 @@ export function foley(p, dt, indoor) {
       footstep('water', drive(p.speed) * (0.44 + p.speed * 0.066));
     return;
   }
-  if (!p.grounded) return;
+  if (!p.grounded || p.prone || p.low) return;
   const surface = indoor ? 'boards' : p.y >= 0.66 && p.y < 1.24 ? 'pier' : 'concrete';
   const wet = indoor ? 0 : breeze.squall.value;
   if (p.roll) {

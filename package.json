@@ -1,6 +1,6 @@
 {
   "name": "nizhe-krysh",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Ниже крыш. Сосновый лог",
   "scripts": {
     "build": "node build.mjs",

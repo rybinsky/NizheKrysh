@@ -1,3 +1,4 @@
+import { lowerBody } from './stance.js';
 import { plots, shop, radio, spawns } from './expedition.js';
 import { clinic } from './dispatch.js';
 import {
@@ -182,6 +183,8 @@ function invalidSite(p, site, geo, crowd, items) {
     p.driving ||
     p.swimming ||
     p.grounded === false ||
+    p.prone ||
+    p.low ||
     p.transition ||
     p.roll ||
     Math.abs(p.y - base) > deck + 0.04
@@ -215,6 +218,7 @@ function invalidSite(p, site, geo, crowd, items) {
     for (const sz of [-1, 0, 1]) {
       const u = x + sx * (block.w * 0.5 + margin);
       const v = z + sz * (block.d * 0.5 + margin);
+      if (!onDeck && !join && geo.relief?.(u, v) > 1.255) return 'Найди ровную площадку у подножия склона';
       if (!join && Math.abs(geo.floor(u, v, y, 0) - y) > 0.005) return 'Отступи от края берега';
       for (const o of geo.nearby(u, v)) {
         if (
@@ -268,7 +272,7 @@ export function placement(p, type, rotation, geo, crowd = [], items = []) {
 // remains operable from both sides when the ray passes through the opening.
 export function closestCamp(p, geo) {
   if (!p.builds?.length) return;
-  const eye = { x: p.x, y: p.y + 1.49 - (p.duck || 0) * 0.46, z: p.z };
+  const eye = { x: p.x, y: p.y + 1.49 - lowerBody(p), z: p.z };
   const pitch = p.pitch || 0,
     fx = Math.sin(p.yaw),
     fz = -Math.cos(p.yaw);

@@ -128,8 +128,9 @@ function wind(material, leaf, ground = false) {
     sh.uniforms.gust = breeze.gust;
     sh.uniforms.windTime = breeze.time;
     sh.uniforms.trample = breeze.trample;
+    sh.uniforms.bodyAxis = breeze.bodyAxis;
     sh.vertexShader =
-      'uniform vec4 trample; uniform float gust, windTime; attribute float flex;\n' +
+      'uniform vec2 bodyAxis;uniform vec4 trample; uniform float gust, windTime; attribute float flex;\n' +
       sh.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -149,6 +150,7 @@ function wind(material, leaf, ground = false) {
        ground
          ? `
        vec2 away=(frame*vec4(position,1.)).xz-trample.xz;
+       away-=bodyAxis*clamp(dot(away,bodyAxis)/max(dot(bodyAxis,bodyAxis),.001),-1.,1.);
        float pressure=(1.-smoothstep(.08,trample.w,length(away)))*(1.-smoothstep(.18,.78,abs(base.y-trample.y)));
        // Lean out from under a moving foot or vehicle. Keep the roots pinned.
        float amount=max(position.y,0.)*pressure;
@@ -162,6 +164,14 @@ function wind(material, leaf, ground = false) {
       );
     if (!leaf || material.isMeshDepthMaterial) return;
     sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `
+        #include <clipping_planes_fragment>
+        // A branch between the lens and the shoulder should not fill the view.
+        float proximity=smoothstep(.21,.89,1./gl_FragCoord.w);
+        if(proximity<1. && proximity<fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))))discard;`,
+      )
       .replace(
         '#include <normal_fragment_begin>',
         `

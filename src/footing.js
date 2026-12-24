@@ -4,6 +4,7 @@ import { cadence } from './gait.js';
 
 const { clamp, smoothstep, lerp } = MathUtils;
 const vec = () => new Vector3();
+const worldUp = new Vector3(0, 1, 0);
 const axis = vec(),
   pole = vec(),
   forward = vec(),
@@ -60,11 +61,32 @@ function point(bone, child, to) {
   bone.quaternion.premultiply(swing.setFromUnitVectors(axis, to)).normalize();
 }
 
-function leg(j, side, sign) {
+function leg(j, side, sign, body) {
+  const scale = body.scale;
   const ankle = j[side + 'Foot'];
   const bind = ankle.getWorldQuaternion(new Quaternion()).normalize();
   const inverse = bind.clone().invert();
-  const height = ankle.getWorldPosition(vec()).y;
+  const origin = ankle.getWorldPosition(vec());
+  const height = origin.y;
+  // The six floor probes locate the ground. Measure the actual lower
+  // rings of the skinned boot once, including its toe flare and tread.
+  const shoe = body.getObjectByName('Jacket');
+  const sole = [];
+  if (shoe) {
+    const id = shoe.skeleton.bones.indexOf(ankle);
+    const { position, skinIndex } = shoe.geometry.attributes;
+    shoe.updateWorldMatrix(true, false);
+    for (let i = 0; i < position.count; i++) {
+      if (skinIndex.getX(i) !== id || position.getY(i) > 0.036) continue;
+      sole.push(
+        vec()
+          .fromBufferAttribute(position, i)
+          .applyMatrix4(shoe.matrixWorld)
+          .sub(origin)
+          .applyQuaternion(inverse),
+      );
+    }
+  }
   // Boot sole profile in the bind pose, matching the rings in residents.js.
   // All vertices of each shoe are weighted to its ankle, including the toe.
   const pads = [
@@ -74,12 +96,15 @@ function leg(j, side, sign) {
     [0, 0.01, -0.199],
     [-0.069, 0.01, -0.057],
     [0.069, 0.01, -0.057],
-  ].map(([x, y, z]) => new Vector3(x + sign * 0.012, y - height, z).applyQuaternion(inverse));
+  ].map(([x, y, z]) =>
+    new Vector3((x + sign * 0.012) * scale.x, y * scale.y - height, z * scale.z).applyQuaternion(inverse),
+  );
   return {
     sign,
     bind,
     height,
     pads,
+    sole: sole.length ? sole : pads,
     ankle,
     hip: j[side + 'UpLeg'],
     knee: j[side + 'Leg'],
@@ -93,12 +118,90 @@ function leg(j, side, sign) {
     lift: 0,
     yaw: 0,
     rest: new Quaternion(),
+    surface: new Quaternion(),
+    last: vec(),
+    lastRotation: new Quaternion(),
+    start: vec(),
+    startRotation: new Quaternion(),
+    planted: false,
+  };
+}
+
+// Fit a plane to the heel, toe and both edges. Reuse those six floor
+// queries for height as well as tilt. Reject mixed supports such as steps.
+function supportPlane() {
+  const samples = Array.from({ length: 6 }, vec);
+  const pad = vec(),
+    normal = vec(),
+    tilt = new Quaternion();
+  return (geo, foot, base, weight, dt) => {
+    const { orientation, target, pads, surface } = foot;
+    let needed = -Infinity,
+      count = 0,
+      cx = 0,
+      cz = 0,
+      cy = 0;
+    for (let i = 0; i < pads.length; i++) {
+      pad.copy(pads[i]).applyQuaternion(orientation);
+      const x = target.x + pad.x,
+        z = target.z + pad.z;
+      const y = geo ? geo.floor(x, z, base + 0.23, 0.012) : base;
+      if (!Number.isFinite(y) || y < base - 0.26) continue;
+      needed = Math.max(needed, y - target.y - pad.y);
+      samples[count++].set(pad.x, y, pad.z);
+      cx += pad.x;
+      cz += pad.z;
+      cy += y;
+    }
+    if (count !== pads.length) {
+      surface.identity();
+      return needed;
+    }
+    cx /= count;
+    cz /= count;
+    cy /= count;
+    let xx = 0,
+      zz = 0,
+      xz = 0,
+      xy = 0,
+      zy = 0;
+    for (const sample of samples) {
+      const x = sample.x - cx,
+        z = sample.z - cz,
+        y = sample.y - cy;
+      xx += x * x;
+      zz += z * z;
+      xz += x * z;
+      xy += x * y;
+      zy += z * y;
+    }
+    const det = xx * zz - xz * xz;
+    if (det < 1e-7) return needed;
+    const dx = (xy * zz - zy * xz) / det,
+      dz = (zy * xx - xy * xz) / det;
+    const intercept = cy - cx * dx - cz * dz;
+    for (const s of samples) {
+      if (dx * dx + dz * dz > 0.28 || Math.abs(s.y - intercept - s.x * dx - s.z * dz) > 0.008) {
+        surface.identity();
+        return needed;
+      }
+    }
+    tilt.setFromUnitVectors(worldUp, normal.set(-dx, 1, -dz).normalize());
+    surface.slerp(tilt, 1 - Math.exp(-dt * 34));
+    tilt.identity().slerp(surface, weight);
+    orientation.premultiply(tilt).normalize();
+    // Project in the boot's local frame. The extremes on a pitched or
+    // rolled sole may fall between the six pressure pads.
+    normal.set(dx, -1, dz).applyQuaternion(tilt.copy(orientation).invert());
+    needed = -Infinity;
+    for (const point of foot.sole) needed = Math.max(needed, normal.dot(point));
+    return intercept - target.y + needed;
   };
 }
 
 export function footing(geo, root, body, j) {
-  const legs = [leg(j, 'Left', -1), leg(j, 'Right', 1)];
-  const pad = vec(),
+  const legs = [leg(j, 'Left', -1, body), leg(j, 'Right', 1, body)];
+  const ground = supportPlane(),
     flat = new Quaternion(),
     step = vec(),
     upper = vec(),
@@ -112,15 +215,19 @@ export function footing(geo, root, body, j) {
     drop = 0,
     still = false,
     pivot = 0,
-    progress = 0;
+    progress = 0,
+    walking = false,
+    settle = 0;
 
   function reset() {
     offset = drop = pivot = progress = 0;
-    still = false;
+    still = walking = false;
+    settle = 0;
     across = along = sideways = 0;
     for (const foot of legs) {
       foot.pinned = false;
       foot.lift = 0;
+      foot.surface.identity();
     }
   }
 
@@ -150,10 +257,30 @@ export function footing(geo, root, body, j) {
     // A stationary turn is a sequence of short steps. Rotate the unloaded
     // boot first and leave the other one on its original patch of ground.
     const idle = p.speed < 0.14;
-    if (idle && still && !pivot) {
+    // When a wall or a released input cuts the speed to zero, let the
+    // unloaded leg finish its swing. Never drag a planted foot to standing.
+    if (idle && walking) {
+      settle = 1;
+      for (const foot of legs) {
+        foot.start.copy(foot.last);
+        foot.startRotation.copy(foot.lastRotation);
+        foot.planted = foot.pinned && foot.last.y <= p.y + foot.height + 0.028;
+      }
+    }
+    if (!idle) settle = 0;
+    walking = !idle;
+    const stopping = settle > 0;
+    settle = Math.max(0, settle - dt / 0.19);
+    const finish = smoothstep(1 - settle, 0, 1);
+    if (idle && still && !pivot && !stopping) {
       for (const foot of legs) {
         const angle = delta(root.rotation.y - foot.yaw);
-        if (Math.abs(angle) > (angle * foot.sign < 0 ? 0.29 : 0.41)) {
+        step
+          .set(foot.sign * (0.136 + 0.032 * duck), 0, 0.023 * foot.sign - 0.1 * duck)
+          .applyQuaternion(root.quaternion)
+          .add(root.position);
+        const outOfStance = Math.hypot(foot.anchor.x - step.x, foot.anchor.z - step.z) > 0.23;
+        if (outOfStance || Math.abs(angle) > (angle * foot.sign < 0 ? 0.29 : 0.41)) {
           pivot = foot.sign;
           break;
         }
@@ -194,36 +321,45 @@ export function footing(geo, root, body, j) {
 
       // Anchor in world space, including across turns and small changes of
       // pace. Release gracefully for pivots, stops and sudden collisions.
-      if (!foot.pinned || !weight) {
+      const newContact = !foot.pinned || !weight;
+      if (newContact) {
         anchor.copy(target);
         foot.pinned = weight > 0;
       }
-      flat.copy(root.quaternion).multiply(foot.bind);
-      if (!still) {
+      flat.setFromAxisAngle(worldUp, root.rotation.y).multiply(foot.bind);
+      if (newContact || (Math.abs(delta(root.rotation.y - foot.yaw)) > 0.89 && !idle)) {
         foot.yaw = root.rotation.y;
         foot.rest.copy(flat);
       }
       const turning = idle && pivot === sign;
       const turn = turning ? smoothstep(progress, 0, 1) : 0;
       const drift = Math.hypot(target.x - anchor.x, target.z - anchor.z);
-      const limit = idle ? 0.155 : 0.095;
-      if (drift > limit) anchor.lerp(target, 1 - limit / drift);
+      const limit = 0.095;
+      if (!idle && drift > limit) anchor.lerp(target, 1 - limit / drift);
       target.x = lerp(target.x, anchor.x, weight * (1 - turn));
       target.z = lerp(target.z, anchor.z, weight * (1 - turn));
       if (idle) orientation.copy(foot.rest).slerp(flat, turn).normalize();
-      else orientation.slerp(flat, Math.max(procedural, weight * 0.86)).normalize();
+      else orientation.slerp(flat, procedural).slerp(foot.rest, weight).normalize();
       if (turn === 1) {
         anchor.copy(target);
         foot.yaw = root.rotation.y;
         foot.rest.copy(flat);
       }
 
-      let needed = -Infinity;
-      for (const point of foot.pads) {
-        pad.copy(point).applyQuaternion(orientation).add(target);
-        const y = geo ? geo.floor(pad.x, pad.z, p.y + 0.23, 0.012) : p.y;
-        if (y >= p.y - 0.26) needed = Math.max(needed, y - pad.y);
+      if (stopping) {
+        step
+          .set(sign * (0.136 + 0.032 * duck), 0, 0.023 * sign - 0.1 * duck)
+          .applyQuaternion(root.quaternion)
+          .add(root.position);
+        const blend = foot.planted ? 0 : finish;
+        target.x = lerp(foot.start.x, step.x, blend);
+        target.z = lerp(foot.start.z, step.z, blend);
+        anchor.copy(target);
+        foot.pinned = true;
       }
+      const recovering = stopping && !foot.planted;
+      if (recovering) orientation.slerp(foot.startRotation, 1 - finish);
+      let needed = ground(geo, foot, p.y, recovering ? finish : weight, dt);
       // Do not pull a leg down a cliff when none of its pads has support.
       if (!Number.isFinite(needed)) {
         foot.pinned = false;
@@ -232,6 +368,13 @@ export function footing(geo, root, body, j) {
       const height = clamp(needed, -0.22, 0.31);
       foot.lift = Math.max(height, foot.lift * Math.exp(-dt * 27));
       target.y += lerp(foot.lift, height, weight) + (turning ? stepUp * 0.063 : 0);
+      if (stopping && !foot.planted) {
+        const lift = foot.start.y - p.y - foot.height;
+        const arc = Math.min(1, Math.max(0, 1 - lift / 0.14)) * 0.045 * Math.sin(Math.PI * finish);
+        target.y = Math.max(target.y, lerp(foot.start.y, target.y, finish)) + arc;
+      }
+      foot.last.copy(target);
+      foot.lastRotation.copy(orientation);
     }
     still = idle;
     if (!idle || progress === 1) pivot = progress = 0;

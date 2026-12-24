@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { roll, group } from './model.js';
+import { roll } from './model.js';
+import { birds } from './birds.js';
 import { height } from './hydrodynamics.js';
 export const breeze = {
   sun: new T.Vector3(),
@@ -7,6 +8,7 @@ export const breeze = {
   time: { value: 0 },
   gust: { value: 0 },
   squall: { value: 0 },
+  bodyAxis: { value: new T.Vector2() },
   trample: { value: new T.Vector4(0, -100, 0, 0.65) },
   rain: false,
 };
@@ -16,89 +18,36 @@ export function climate(t, dt) {
   w.squall.value += ((w.rain ? 1 : 0) - w.squall.value) * (1 - Math.exp(-dt * 0.46));
   w.gust.value = 0.81 + 0.35 * Math.sin(t * 1.17) + 0.21 * Math.sin(0.62 * t + 1.33) + 1.9 * w.squall.value;
 }
-function birds(scene) {
-  // All feather and body parts share a mesh. Articulate the detached
-  // skeletons first, then submit one instanced draw for the whole flock.
-  const gulls = [];
-  const parts = [];
-  const colors = [];
-  const piece = (parent, color, x, y, z, sx, sy, sz) => {
-    const node = group(parent, x, y, z);
-    node.scale.set(sx, sy, sz);
-    parts.push(node);
-    colors.push(new T.Color(color));
-    return node;
-  };
-  for (let i = 0; i < 9; i++) {
-    const body = new T.Group(),
-      wings = [];
-    piece(body, 0xebe3d1, 0, 0, 0, 0.099, 0.103, 0.33);
-    piece(body, 0xececeb, 0, 0.082, -0.24, 0.097, 0.091, 0.15);
-    piece(body, 0xd68635, 0, 0.077, -0.407, 0.022, 0.018, 0.069);
-    piece(body, 0xd2cbc4, 0, 0.006, 0.286, 0.127, 0.028, 0.142);
-    for (let k of [-1, 1]) {
-      const inner = group(body),
-        outer = group(inner, k * 0.42, 0.083, 0);
-      piece(body, 0x231d15, k * 0.072, 0.105, -0.315, 0.012, 0.012, 0.012);
-      piece(inner, 0xdad6cc, k * 0.244, 0.05, 0.01, 0.287, 0.036, 0.164).rotation.z = k * 0.24;
-      piece(outer, 0xbdbcb7, k * 0.202, 0, 0.04, 0.29, 0.023, 0.111).rotation.y = -k * 0.34;
-      piece(outer, 0x352f28, k * 0.43, 0, 0.124, 0.137, 0.018, 0.072).rotation.y = -k * 0.42;
-      wings.push({ inner, outer, k });
+// A curled blade with a folded midrib. The underside stays visible on
+// tumbling leaves and where the curled tip lifts away from the soil.
+export function autumnLeaf() {
+  const pos = [],
+    color = [],
+    idx = [];
+  const widths = [0.011, 0.094, 0.223, 0.301, 0.282, 0.31, 0.199, 0.179, 0.097, 0.071, 0.002];
+  for (let n = 0; n < widths.length; n++) {
+    const t = n / (widths.length - 1),
+      x = 0.038 * Math.sin(5 * t);
+    for (let side = -1; side <= 1; side++) {
+      const edge = Math.abs(side);
+      pos.push(
+        x + side * widths[n] * (1 + side * 0.127),
+        t - 0.5,
+        0.024 + 0.51 * (t - 0.47) ** 2 + edge * widths[n] * (0.16 + 0.13 * side),
+      );
+      const light = 1.18 - 0.39 * edge + 0.17 * Math.cos(n * 1.1 + side);
+      color.push(light, light, light * 0.85);
     }
-    gulls.push({ body, wings, escape: 0 });
+    if (n) for (let j = n * 3 - 3; j < n * 3 - 1; j++) idx.push(j, j + 1, j + 3, j + 1, j + 4, j + 3);
   }
-  const flock = new T.InstancedMesh(
-    new T.SphereGeometry(1, 9, 6),
-    new T.MeshStandardMaterial({ roughness: 0.84 }),
-    parts.length,
-  );
-  flock.frustumCulled = false;
-  flock.castShadow = flock.receiveShadow = true;
-  flock.instanceMatrix.setUsage(T.DynamicDrawUsage);
-  colors.forEach((color, i) => flock.setColorAt(i, color));
-  scene.add(flock);
-  return (t, dt, player) => {
-    gulls.forEach((gull, i) => {
-      const { body, wings } = gull;
-      // The low pair hunts in the open channel between the three piers.
-      const low = i < 2;
-      const rate = low ? 0.39 + i * 0.031 : 0.174 + 0.007 * i;
-      const a = t * rate + 1.43 * i + 0.8;
-      const rx = low ? 15 - i * 2 : 27 + Math.cos(i * 2) * 7,
-        rz = low ? 8.6 - i * 1.4 : rx * 0.63;
-      const x = rx * Math.cos(a) + (low ? -1 : 5);
-      const z = rz * Math.sin(a) + (low ? 25 : -9);
-      const rise = low ? 1.87 : 1.16;
-      const phase = a * 2 + i;
-      const near =
-        1 -
-        T.MathUtils.smoothstep(
-          Math.hypot(x - player.x, z - player.z),
-          player.driving ? 12 : 1,
-          player.driving ? 25 : 15,
-        );
-      const climb = low ? near * 8 : 0;
-      gull.escape += (climb - gull.escape) * (1 - Math.exp(-dt * (climb > gull.escape ? 4.2 : 1.1)));
-      const y = (low ? 2.74 + i * 1.12 : 13 + (i % 4) * 1.21) + rise * Math.cos(phase) + gull.escape;
-      body.position.set(x, y, z);
-      const vx = -rx * rate * Math.sin(a),
-        vz = rz * rate * Math.cos(a);
-      const vy = -rise * rate * 2 * Math.sin(phase) + (climb - gull.escape) * 1.2;
-      const speed = Math.hypot(vx, vz);
-      const bank = Math.atan((rx * rz * rate ** 3) / (speed * 9.81));
-      body.rotation.set(Math.atan2(vy, speed), Math.atan2(-vx, -vz), bank + 0.058 * Math.cos(a * 3), 'YXZ');
-      for (const { inner, outer, k } of wings) {
-        const u = t * (12.2 + 0.23 * i) + i * 3.81;
-        const flap = T.MathUtils.smoothstep(Math.sin(t * 0.83 + i) + vy * 0.68, -0.15, 0.82);
-        inner.rotation.z = k * (0.02 + flap * 0.56 * Math.sin(u));
-        outer.rotation.z = k * (-0.176 + flap * 0.53 * Math.sin(u - 1.3));
-      }
-      body.updateMatrixWorld();
-    });
-    parts.forEach((part, i) => flock.setMatrixAt(i, part.matrixWorld));
-    flock.instanceMatrix.needsUpdate = true;
-  };
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new T.Float32BufferAttribute(color, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
 }
+
 export function environment(scene, trees, plots = [], geo) {
   const roofs = plots.map(({ x, z, w, d, base, floors }) => ({
     x,
@@ -111,21 +60,20 @@ export function environment(scene, trees, plots = [], geo) {
   function sheltered(x, y, z) {
     if (geo && Math.abs(x - 38) < 3.74 && Math.abs(z - 135) < 2 && y < 4.87 - 0.36 * Math.abs(x - 38))
       return true;
+    if (geo && Math.abs(x - 45.12) < 2.44 && Math.abs(z - 136.39) < 1.81 && y < 4.35) return true;
+    if (geo && Math.abs(x - 30.91) < 1.75 && Math.abs(z - 138.77) < 0.69 && y < 3.56) return true;
     for (const r of houseRoofs)
       if (y < r.y + 0.4 && Math.abs(x - r.x) < 2.12 && Math.abs(z - r.z) < 2.12) return true;
     for (const r of roofs) if (y < r.top && Math.abs(x - r.x) < r.rx && Math.abs(z - r.z) < r.rz) return true;
     return false;
   }
-  const fly = birds(scene);
-  const leafShape = new T.Shape();
-  leafShape.moveTo(0, -0.58);
-  leafShape.bezierCurveTo(-0.75, 0, -0.29, 0.28, 0, 0.61);
-  leafShape.bezierCurveTo(0.12, 0.3, 0.62, 0.12, 0, -0.58);
+  const fly = birds(scene, geo, sheltered);
   const leaves = new T.InstancedMesh(
-    new T.ShapeGeometry(leafShape, 3),
-    new T.MeshStandardMaterial({ color: 0xfedf8d, side: T.DoubleSide }),
+    autumnLeaf(),
+    new T.MeshStandardMaterial({ color: 0xfedf8d, vertexColors: true, side: T.DoubleSide }),
     630,
   );
+  leaves.name = 'Листопад';
   leaves.instanceMatrix.setUsage(T.DynamicDrawUsage);
   leaves.frustumCulled = false;
   scene.add(leaves);
@@ -133,8 +81,12 @@ export function environment(scene, trees, plots = [], geo) {
   let seeds = trees,
     lastX = Infinity,
     lastZ = Infinity;
-  const contact = (x, z, t) => {
-    const ground = geo?.floor(x, z, 1.8, 0);
+  const contact = (x, z, t, y) => {
+    // Only probe the solid index once the particle reaches the local hill.
+    if (y > (geo?.relief ? 10.5 : 1.82)) return 0;
+    const ceiling = Math.max(1.8, geo?.relief?.(x, z) ?? 0);
+    if (y > ceiling + 0.02) return 0;
+    const ground = geo?.floor(x, z, ceiling, 0);
     return ground > 0.24 ? ground : height(x, z, t);
   };
   const toss = () => {
@@ -194,11 +146,11 @@ export function environment(scene, trees, plots = [], geo) {
   scene.add(circles);
   const rings = Array.from({ length: circles.count }, () => ({ x: 0, z: 0, age: 1 }));
   let nextRing = 0;
-  return (t, dt, b) => {
+  function tick(t, dt, b) {
     houseRoofs = (b.builds || []).filter(
       (r) => r.type === 'roof' && Math.abs(r.x - b.x) < 32 && Math.abs(r.z - b.z) < 32,
     );
-    fly(t, dt, b);
+    fly.tick(t, dt, b, breeze.gust.value);
     // Reuse a fixed particle pool around nearby trees, including the
     // mainland. On a long jump the old leaves are outside the camera.
     const travel = (lastX - b.x) ** 2 + (lastZ - b.z) ** 2;
@@ -219,7 +171,7 @@ export function environment(scene, trees, plots = [], geo) {
       wet = breeze.squall.value;
     for (let i = 0; i < leaves.count; i++) {
       let a = litter[i];
-      const h = a.y > 1.82 && !a.rest ? 0 : contact(a.x, a.z, t),
+      const h = contact(a.x, a.z, t, a.rest ? 0 : a.y - 1.25 * dt),
         phase = t * 3 + a.phase;
       if (a.y > h && a.rest === 0) {
         a.x += dt * (gust * 1.13 + 0.74 * Math.sin(phase));
@@ -228,18 +180,23 @@ export function environment(scene, trees, plots = [], geo) {
         temp.rotation.set(phase * 0.92, a.phase, Math.sin(phase));
       } else {
         a.rest += dt;
-        a.y = h + 0.023;
-        a.x += 0.17 * dt * gust;
-        a.z += 0.11 * dt;
+        a.y = h + 0.006;
+        a.x += 0.17 * dt * gust * (1 - 0.95 * wet);
+        a.z += 0.11 * dt * (1 - 0.95 * wet);
         let dx = a.x - b.x,
           dz = a.z - b.z,
           r = Math.hypot(dx, dz);
-        if (r < 4.3 && r > 0.01) {
-          const j = (dt * (4.3 - r) * Math.abs(b.speed) * 0.23) / r;
+        const radius = b.inCar ? 2.4 : 1.06;
+        if (r < radius && r > 0.01 && (!b.grounded || Math.abs(b.y - h) < 0.28)) {
+          const j = (dt * (radius - r) * Math.abs(b.speed) * 0.79 * (1 - 0.72 * wet)) / r;
           a.x += dx * j;
           a.z += dz * j;
+          a.hop = Math.max(a.hop || 0, Math.min(1, j * r * 28));
         }
-        temp.rotation.set(-1.57, 0, a.phase + t * 0.12);
+        a.hop = Math.max(0, (a.hop || 0) - dt * 3);
+        const kick = Math.sin(a.hop * Math.PI);
+        a.y += 0.094 * kick;
+        temp.rotation.set(-1.57 + kick * 0.86, 0, a.phase + t * 0.12 + kick);
         if (a.rest > 5 + a.phase) litter[i] = toss();
       }
       temp.position.set(a.x, a.y, a.z);
@@ -257,7 +214,7 @@ export function environment(scene, trees, plots = [], geo) {
       const z = (drop[i + 2] = ((((drop[i + 2] - b.z + dt * gust + 84) % 56) + 56) % 56) - 28 + b.z);
       const speed = 13 + (i % 8);
       const y = drop[i + 1] - dt * speed;
-      const impact = y < 1.81 ? contact(x, z, t) : 0;
+      const impact = contact(x, z, t, y);
       // Recycle the streak at its wave crossing and leave one ring there.
       if (y < impact) {
         if (Math.abs(x - b.x) < 17 && Math.abs(z - b.z) < 17 && !sheltered(x, impact, z)) {
@@ -293,5 +250,7 @@ export function environment(scene, trees, plots = [], geo) {
       circles.setMatrixAt(circles.count++, temp.matrix);
     });
     circles.instanceMatrix.needsUpdate = true;
-  };
+  }
+  tick.noise = fly.noise;
+  return tick;
 }

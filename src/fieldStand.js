@@ -2,6 +2,7 @@ import * as T from 'three';
 import { box, cyl, rod, ring, group, basic, mesh, canvas } from './model.js';
 import { wire, halo } from './textures.js';
 import { campMaterials, bakeCamp, shadow, textile, round } from './campArt.js';
+import { campYard } from './campYard.js';
 import { landRects, roads, sites } from './geography.js';
 
 const sides = [-1, 1],
@@ -304,5 +305,5 @@ export function fieldStand(root, geo, x, z) {
   const pendant = new T.PointLight(0xffbf77, 7.4, 5.9, 1.65);
   pendant.position.copy(lamp.position).add(p.position).add(root.position);
   pendant.position.y -= 0.1;
-  return pendant;
+  return { pendant, yard: campYard(root, geo, m) };
 }

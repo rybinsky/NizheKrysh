@@ -1,3 +1,4 @@
+import { lowerBody } from './stance.js';
 import { dip } from './parkour.js';
 import * as T from 'three';
 import { clamp, delta } from './route.js';
@@ -92,7 +93,7 @@ export function shoulders() {
     const a = fight.aim,
       pitch = clamp(p.pitch + fight.recoil * 0.026 + (fight.impact || 0) * 0.012, -1.13, 0.8);
     cam.rotation.set(pitch, -p.yaw, 0, 'YXZ');
-    const height = p.y + (p.swimming ? 1.37 : 1.4 + 0.14 * a - (p.duck || 0) * 0.46) + p.offset - dip(p);
+    const height = p.y + (p.swimming ? 1.37 : 1.4 + 0.14 * a - lowerBody(p)) + p.offset - dip(p);
     if (eyeY === null || Math.abs(height - eyeY) > 0.72) eyeY = height;
     eyeY += (height - eyeY) * (1 - Math.exp(-dt * (p.transition ? 18 : 13)));
     pivot.set(p.x, eyeY, p.z);

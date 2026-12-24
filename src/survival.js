@@ -1,3 +1,4 @@
+import { lowerBody, crawling, changeStance } from './stance.js';
 import { clearing, home, initCommunity, protection, burden, communityStep, conflicts } from './community.js';
 import { squad, defend, reservePatrol, occupiers } from './patrols.js';
 import { useCamp, demolitionError, sheltered } from './camp.js';
@@ -141,8 +142,11 @@ export async function launch(restore, roadStart = false) {
   land.solids.push(...coast.solids);
   land.trees.push(...coast.trees);
   const geo = space([...land.solids, ...houses.solids, ...stationBlockers], houses.windows);
+  scene.userData.footing = geo;
   const updateWind = windfarm(scene, geo);
-  const updateMainland = mainland(scene, geo, land.trees);
+  const pads =
+    saved?.p?.pads ?? saved?.p?.builds?.filter((b) => b.y === 1.25).map(({ x, z }) => ({ x, z })) ?? [];
+  const updateMainland = mainland(scene, geo, land.trees, pads);
   const updateOutposts = outposts(scene, geo);
   const field = fieldStock(geo);
   land.blocks.push(...landRects, ...islandRects, ...turbines);
@@ -255,6 +259,7 @@ export async function launch(restore, roadStart = false) {
   const fight = combat(scene, cam, [...spawns, ...patrol, ...outpostGuards, ...reservePatrol, ...occupiers], {
     mates,
     wild,
+    birdNoise: outside.noise,
     geo,
     trophy(b) {
       world.add({ x: b.x, y: b.y + 0.02, z: b.z }, 'pack', b.y < 0);
@@ -380,6 +385,12 @@ export async function launch(restore, roadStart = false) {
     breeze.squall.value = breeze.rain ? 1 : 0;
     resize();
   }
+  p.pads = pads;
+  if (saved)
+    for (const entity of [p, p.car, p.pickup, ...fight.bots]) {
+      if (!entity || entity.y < 1.24) continue;
+      entity.y = Math.max(entity.y, geo.relief(entity.x, entity.z));
+    }
   initDispatch(p, !!saved);
   initCamp(p);
   initCampaign(p);
@@ -521,6 +532,10 @@ export async function launch(restore, roadStart = false) {
     ]);
   }
   function beginBuild(k) {
+    if (crawling(p)) {
+      resume();
+      return tell('Для строительства поднимись  ·  X', 1.6);
+    }
     blueprint = k;
     rotation = 0;
     resume();
@@ -1049,7 +1064,8 @@ export async function launch(restore, roadStart = false) {
               driving: false,
             });
             p.crouch = false;
-            p.duck = 0;
+            p.prone = false;
+            p.low = p.lowerTime = p.duck = 0;
             shield = t + 6;
             blood = 0;
             resume();
@@ -1062,13 +1078,14 @@ export async function launch(restore, roadStart = false) {
     );
   }
   function visible(a, y, self) {
-    const eye = new T.Vector3(p.x, p.y + 1.49 - (p.duck || 0) * 0.46, p.z),
+    const eye = new T.Vector3(p.x, p.y + 1.49 - lowerBody(p), p.z),
       d = new T.Vector3(a.x, y, a.z).sub(eye),
       n = d.length();
     const hit = geo.ray(eye, d.normalize(), n - 0.09);
     return !hit || hit.solid === self;
   }
   function interaction() {
+    if (crawling(p)) return;
     if (wild.fishing) return wild.interact();
     if (blueprint) return [spot().error || 'Поставить · ' + plans[blueprint][0], place, true];
     if (p.transition || p.roll) return;
@@ -1382,7 +1399,8 @@ export async function launch(restore, roadStart = false) {
     return wild.interact();
   }
   function key(e) {
-    if (e.ctrlKey || e.metaKey || (e.altKey && !e.code.startsWith('Alt'))) return;
+    if ((e.ctrlKey && !e.code.startsWith('Control')) || e.metaKey || (e.altKey && !e.code.startsWith('Alt')))
+      return;
     const k = e.code;
     if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Tab'].includes(k)) e.preventDefault();
     if (e.repeat) return;
@@ -1453,6 +1471,28 @@ export async function launch(restore, roadStart = false) {
       }
       return;
     }
+    if (
+      !blueprint &&
+      !p.driving &&
+      !choosing &&
+      (k === 'ControlLeft' || k === 'ControlRight' || (k === 'KeyX' && crawling(p)))
+    ) {
+      if (fight.swing || wild.fishing || fight.reloading) return tell('Дождись конца действия', 1);
+      const message = changeStance(p, geo, crowd, k === 'KeyX');
+      if (message) return tell(message, 1.3);
+      autoRun = jump = pulse = fire = aiming = false;
+      return tell(
+        p.prone
+          ? 'Ползком  ·  Ctrl встать  ·  X присесть'
+          : p.crouch
+            ? 'Тихий шаг  ·  X встать'
+            : 'Обычный шаг',
+        1.6,
+      );
+    }
+    if (crawling(p) && ['KeyK', 'KeyE', 'KeyB', 'KeyZ'].includes(k)) {
+      return tell('Сначала поднимись  ·  Ctrl или X', 1.3);
+    }
     if (blueprint) {
       if (k === 'Escape' || k === 'KeyK' || k === 'KeyP') {
         cancelBuild();
@@ -1470,7 +1510,7 @@ export async function launch(restore, roadStart = false) {
     if (k === 'KeyU') return campaignJournal();
     if (k === 'KeyN' && !p.driving && !blueprint && !aiming) {
       autoRun = !autoRun;
-      if (autoRun) p.crouch = false;
+      if (autoRun && !crawling(p)) p.crouch = false;
       tell(autoRun ? 'Автобег · WASD или N для остановки' : 'Автобег выключен', 1.8);
       return;
     }
@@ -1543,7 +1583,7 @@ export async function launch(restore, roadStart = false) {
       else if (p.driving) ships.center();
       else if (p.grounded && !p.transition) {
         p.crouch = !p.crouch;
-        tell(p.crouch ? 'Тихий шаг  ·  X встать' : 'Обычный шаг', 1);
+        tell(p.crouch ? 'Тихий шаг  ·  X встать  ·  Ctrl лечь' : 'Обычный шаг', 1);
       }
     }
     if (k === 'KeyC' && ships.active) ships.chase.deck = !ships.chase.deck;
@@ -1585,6 +1625,8 @@ export async function launch(restore, roadStart = false) {
       return;
     }
     if (paused || choosing || p.roll) return;
+    if (n === 0 && down && crawling(p) && !Object.hasOwn(p.ammo, p.weapon))
+      return tell('Для удара поднимись  ·  X', 1.2);
     if (n === 0) {
       fire = down && !p.driving;
       if (fire) pulse = true;
@@ -1812,17 +1854,19 @@ export async function launch(restore, roadStart = false) {
               ? 'Перезарядка'
               : p.swimming
                 ? 'Плавание'
-                : p.crouch
-                  ? 'Тихий шаг'
-                  : p.tired
-                    ? 'Восстанови дыхание'
-                    : p.roll
-                      ? 'После переката'
-                      : gun
-                        ? p.reserve[p.weapon] > 0 && p.ammo[p.weapon] < guns[p.weapon]
-                          ? 'R   Перезарядка'
-                          : 'В руках'
-                        : 'ЛКМ   Удар',
+                : p.prone
+                  ? 'Ползком  ·  Ctrl встать'
+                  : p.crouch
+                    ? 'Тихий шаг'
+                    : p.tired
+                      ? 'Восстанови дыхание'
+                      : p.roll
+                        ? 'После переката'
+                        : gun
+                          ? p.reserve[p.weapon] > 0 && p.ammo[p.weapon] < guns[p.weapon]
+                            ? 'R   Перезарядка'
+                            : 'В руках'
+                          : 'ЛКМ   Удар',
     );
     write(
       'weapon',
@@ -1862,11 +1906,15 @@ export async function launch(restore, roadStart = false) {
                   ? ''
                   : choosing
                     ? 'Нажми на оружие или открой меню'
-                    : indoor
-                      ? 'L  фонарь　 M  план этажа　 ⌥  курсор'
-                      : gun
-                        ? 'ПКМ  прицел　 ЛКМ  огонь　 Z  перекат'
-                        : 'Shift  спринт　N  автобег　Пробел  прыжок',
+                    : p.prone
+                      ? Math.cos(p.yaw - p.crawlYaw) < 0.94
+                        ? 'Нет места для разворота · X присесть'
+                        : 'WASD  ползти　X  присесть　Ctrl  встать'
+                      : indoor
+                        ? 'L  фонарь　 M  план этажа　 ⌥  курсор'
+                        : gun
+                          ? 'ПКМ  прицел　 ЛКМ  огонь　 Z  перекат'
+                          : 'Shift  спринт　X  присесть　Ctrl  лечь　Пробел  прыжок',
     );
     if (t > until) write('status', '');
     const arrow = $('target'),
@@ -1981,7 +2029,7 @@ export async function launch(restore, roadStart = false) {
           (p.swimming ? 0.052 : p.grounded ? 0.026 : 0) * Math.min(1, p.speed / 3) * Math.sin(p.stepPhase);
         cam.position.set(
           p.x,
-          p.y + (p.swimming ? 1.19 : 1.584 - (p.duck || 0) * 0.46) + p.offset + bob - dip(p) * 1.38,
+          p.y + (p.swimming ? 1.19 : 1.584 - lowerBody(p)) + p.offset + bob - dip(p) * 1.38,
           p.z,
         );
         cam.rotation.set(p.pitch + fight.recoil * 0.018 + fight.impact * 0.014, -p.yaw, 0, 'YXZ');
@@ -2044,7 +2092,7 @@ export async function launch(restore, roadStart = false) {
     if (p.third && !p.driving) {
       const shoulder = new T.Vector3(
         p.x + 0.24 * Math.cos(p.yaw),
-        p.y + 1.46 - (p.duck || 0) * 0.46,
+        p.y + 1.46 - lowerBody(p),
         p.z + 0.24 * Math.sin(p.yaw),
       );
       lamp.position.copy(cam.worldToLocal(shoulder));
@@ -2079,7 +2127,7 @@ export async function launch(restore, roadStart = false) {
     fight.fishing = wild.fishing;
     fight.tick(t, dt, p, !wild.fishing && (pulse || fire || pressed('KeyV')), !wild.fishing && aiming, reach);
     hero(p, t, dt, fight, ships, reach);
-    printShadows(cam);
+    printShadows(cam, p, t, indoors ? 0 : breeze.squall.value);
     stones.tick(dt, t);
     if (ammo > p.ammo[p.weapon]) world.fright(p.x, p.z, 36);
     pulse = false;
@@ -2089,6 +2137,9 @@ export async function launch(restore, roadStart = false) {
       land.tick(t, dt, p);
       coast.tick(t, dt, p);
     }
+    breeze.bodyAxis.value
+      .set(Math.sin(p.crawlYaw || 0), -Math.cos(p.crawlYaw || 0))
+      .multiplyScalar(0.75 * (p.low || 0));
     breeze.trample.value.set(p.x, p.y, p.z, p.driving ? 1.64 : 0.71);
     clearingTick(p, t);
     const spill = updateMainland(p, t);

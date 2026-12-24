@@ -82,3 +82,51 @@ test('squalls reduce both flame height and emitted light at the same simulation 
   assert.ok(light.intensity > 0 && light.intensity < power);
   breeze.squall.value = 0;
 });
+
+test('a walking route links the building plot, radio, hearth and sleeping quarters', () => {
+  function path(x, z, u, v) {
+    for (let i = 0; i <= 100; i++) {
+      const px = x + ((u - x) * i) / 100,
+        pz = z + ((v - z) * i) / 100;
+      assert.ok(geo.clear(px, 1.25, pz, 0.35), 'blocked at ' + [px, pz]);
+      assert.equal(geo.floor(px, pz, 1.25), 1.25);
+    }
+  }
+  path(38, 149.75, 38, 139);
+  path(38, 139, 37.1, 136.48);
+  path(38, 139, 35.43, 140);
+  path(38, 139, 45.7, 139.3);
+  path(45.7, 139.3, 45.7, 136.2);
+  for (const [x, z] of [
+    [30.91, 138.77],
+    [31.43, 140.2],
+    [41.74, 132.41],
+    [43.87, 137.95],
+    [46.89, 136.63],
+  ])
+    assert.equal(geo.clear(x, 1.25, z, 0.285), false);
+});
+
+test('yard parts are batched, finite and culled with distance', () => {
+  const yard = scene.getObjectByName('Двор общины');
+  assert.ok(yard.children.length <= 14);
+  assert.ok(yard.children.find((o) => o.geometry.attributes.flex?.array.some((v) => v > 4)));
+  for (const mesh of yard.children) {
+    for (const attr of Object.values(mesh.geometry.attributes)) assert.ok(attr.array.every(Number.isFinite));
+  }
+  tick({ ...p, x: 201 }, 1);
+  assert.equal(yard.visible, false);
+  tick(p, 1);
+  assert.equal(yard.visible, true);
+});
+
+test('the plume and the hearth sample one moving 3D density field', () => {
+  const fire = scene.getObjectByName('Пламя'),
+    smoke = scene.getObjectByName('Дым');
+  assert.ok(smoke.isInstancedMesh);
+  assert.equal(fire.material.uniforms.field.value.isData3DTexture, true);
+  assert.equal(smoke.material.uniforms.field.value, fire.material.uniforms.field.value);
+  tick(p, 14);
+  assert.equal(smoke.material.uniforms.clock.value, 14);
+  assert.equal(fire.material.uniforms.wind, breeze.gust);
+});

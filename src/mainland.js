@@ -1,3 +1,5 @@
+import { forestFloor } from './litter.js';
+import { relief } from './relief.js';
 import { embankments } from './banks.js';
 import { forest, grassTuft, fernModel, shrubModel } from './woodland.js';
 import * as T from 'three';
@@ -131,36 +133,71 @@ function terrainMap(trees) {
   });
 }
 
-function terrain(root, trees) {
-  const pos = [],
-    uv = [],
-    idx = [];
-  for (const b of landRects) {
-    const start = pos.length / 3;
-    for (const [sx, sz] of [
-      [-1, -1],
-      [-1, 1],
-      [1, 1],
-      [1, -1],
-    ]) {
-      const x = b.x + (sx * b.w) / 2,
-        z = b.z + (sz * b.d) / 2;
-      pos.push(x, level, z);
-      uv.push(0.5 + x / 1280, 1 - z / 704);
-    }
-    idx.push(start, start + 1, start + 2, start, start + 2, start + 3);
+// Share height samples along edges, even on odd-width shore sections.
+// Group by 96 m tiles so hills behind the camera never reach the GPU.
+function terrain(root, trees, sample) {
+  const material = gravel(terrainMap(trees));
+  const tiles = new Map();
+  function lines(a, b) {
+    const values = [a];
+    for (let s = 2 * (Math.floor(a / 2) + 1); s < b; s += 2) values.push(s);
+    values.push(b);
+    return values;
   }
-  const ground = new T.BufferGeometry();
-  ground.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-  ground.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-  ground.setIndex(idx);
-  ground.computeVertexNormals();
-  mesh(root, ground, gravel(terrainMap(trees), 548, 301), 0, 0, 0).castShadow = false;
+  for (const b of landRects) {
+    const east = b.x + b.w / 2,
+      south = b.z + b.d / 2;
+    for (let left = b.x - b.w / 2; left < east; ) {
+      const right = Math.min(east, 96 * (Math.floor(left / 96) + 1));
+      const xs = lines(left, right);
+      for (let top = b.z - b.d / 2; top < south; ) {
+        const bottom = Math.min(south, 96 * (Math.floor(top / 96) + 1)),
+          zs = lines(top, bottom);
+        const key = Math.floor(top / 96) * 32 + Math.floor(left / 96);
+        if (!tiles.has(key)) tiles.set(key, { pos: [], uv: [], idx: [], normal: [] });
+        const { pos, uv, idx, normal } = tiles.get(key);
+        for (const z of zs)
+          for (const x of xs) {
+            const y = sample(x, z),
+              n = pos.length / 3;
+            pos.push(x, y, z);
+            uv.push(0.5 + x / 1280, 1 - z / 704);
+            const nx = sample(x - 1, z) - sample(x + 1, z),
+              nz = sample(x, z - 1) - sample(x, z + 1);
+            const length = Math.hypot(nx, 2, nz);
+            normal.push(nx / length, 2 / length, nz / length);
+            if (x < right && z < bottom)
+              idx.push(n, n + xs.length, n + 1, n + 1, n + xs.length, n + xs.length + 1);
+          }
+        top = bottom;
+      }
+      left = right;
+    }
+  }
+  const chunks = [];
+  for (const { pos, idx, normal, uv } of tiles.values()) {
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeBoundingSphere();
+    const o = mesh(root, g, material, 0, 0, 0);
+    o.name = 'Рельеф';
+    o.castShadow = false;
+    chunks.push(o);
+  }
+  return (p) => {
+    for (const tile of chunks) {
+      const { center, radius } = tile.geometry.boundingSphere;
+      tile.visible = (center.x - p.x) ** 2 + (center.z - p.z) ** 2 < (425 + radius) ** 2;
+    }
+  };
 }
 
 // Keep all trunks in the collision index even beyond visual range. A tree is
 // accepted only if the roots are fully on land and clear of a travel lane.
-function woodland(geo) {
+function woodland(geo, sample) {
   const random = noise(28427);
   const trees = [];
   for (const b of landRects) {
@@ -177,8 +214,10 @@ function woodland(geo) {
       const w = h * 0.029;
       const seed = [x, z, h, random() * Math.PI, random()];
       if (Math.hypot(x - 38, z - 147) < 14) continue;
+      const foot = sample(x, z);
+      seed.push(foot);
       trees.push(seed);
-      geo.add({ x, z, w, d: w, bottom: level, top: level + h * 0.59 });
+      geo.add({ x, z, w, d: w, bottom: level, top: foot + h * 0.59 });
     }
   }
   return trees;
@@ -186,7 +225,7 @@ function woodland(geo) {
 
 // Only the neighbouring grass cells are populated. Cells are seeded by
 // their coordinates and recycled in a fixed pool as the camera travels.
-function undergrowth(root, geo) {
+function undergrowth(root, geo, trees) {
   const blades = [grassTuft(noise(4351)), grassTuft(noise(3127))];
   const rosette = fernModel(1173),
     grass = groundCover(),
@@ -239,22 +278,28 @@ function undergrowth(root, geo) {
       const r = Math.min(
         Math.hypot(x - 38, z - 147) - 3.8,
         Math.hypot(x - 34, z - 140) - 1.6,
+        Math.max(Math.abs(x - 30.8) - 2.01, Math.abs(z - 139.25) - 1.36),
+        Math.max(Math.abs(x - 45) - 3.1, Math.abs(z - 136.54) - 2.28),
         Math.max(Math.abs(x - 38) - 4.3, Math.abs(z - 135) - 2.8),
         Math.max(Math.abs(x - 38) - 0.67, Math.abs(z - 141) - 4),
       );
+      const soil = geo.relief(x, z);
       if (
         r <= 0 ||
         onRoad(x, z, 5.94) ||
-        geo.floor(x, z, level + 0.02, 0) !== level ||
-        !geo.clear(x, level, z, 0.22)
+        geo.floor(x, z, soil + 0.02, 0) !== soil ||
+        !geo.clear(x, soil, z, 0.22)
       )
         continue;
       const patch = Math.sin(x * 0.65 + z * 0.35) + Math.cos(z * 0.61 - x * 0.27);
       const height = scale * (0.91 + 0.21 * patch) * Math.min(1, r * 0.59);
       const dry = 0.5 + 0.31 * Math.sin(z * 0.37 + x * 0.5) + 0.19 * Math.sin(angle);
-      obj.position.set(x, level - 0.005, z);
+      obj.position.set(x, soil - 0.005, z);
+      const riseX = geo.relief(x + 0.5, z) - geo.relief(x - 0.5, z),
+        riseZ = geo.relief(x, z + 0.5) - geo.relief(x, z - 0.5);
+      obj.rotation.set(-Math.atan(riseZ), angle, Math.atan(riseX), 'ZXY');
       obj.scale.set(scale, height, scale);
-      obj.rotation.y = angle;
+
       obj.updateMatrix();
       batch.setColorAt(batch.count, color.setRGB(0.75 + dry * 1.25, 0.89 + dry * 0.14, 0.65 + dry * 0.29));
       batch.setMatrixAt(batch.count++, obj.matrix);
@@ -278,12 +323,38 @@ function undergrowth(root, geo) {
         k % 3 === 1 &&
         scrub.count < scrub.instanceMatrix.count &&
         !onRoad(x, z, 7.21) &&
-        geo.clear(x, level, z, 1.06)
+        geo.clear(x, soil, z, 1.06)
       ) {
         const span = 0.42 + 0.64 * scale;
         obj.scale.set(span, (0.47 + 0.84 * scale) * (0.82 + 0.17 * patch), span * 0.78);
         obj.updateMatrix();
         scrub.setColorAt(scrub.count, color.setRGB(0.93 + 2.89 * dry, 1.53 + 0.32 * thicket, 0.73));
+        scrub.setMatrixAt(scrub.count++, obj.matrix);
+      }
+    }
+    // The sheltered side of established trees supports denser young growth.
+    // Rebuild only on a cell change, and leave old paths through clearings.
+    const seed = noise((i + 211) * 93751 + (j + 181) * 2821);
+    for (const [x, z, h, , tint] of trees) {
+      if (Math.floor(x / size) !== i || Math.floor(z / size) !== j || h < 8) continue;
+      for (let n = 0; n < 3 && scrub.count < scrub.instanceMatrix.count; n++) {
+        const u = x + 0.9 + seed() * 2.8,
+          v = z - 0.8 + seed() * 3,
+          scale = 0.51 + 1.2 * seed(),
+          a = seed() * 6.28;
+        const y = geo.relief(u, v);
+        if (
+          onRoad(u, v, 6.45) ||
+          geo.floor(u, v, y + 0.04, 0) !== y ||
+          !geo.clear(u, y, v, 0.54) ||
+          Math.hypot(u - 38, v - 144) < 12
+        )
+          continue;
+        obj.position.set(u, y - 0.035, v);
+        obj.scale.set(scale * 0.81, scale * (0.87 + 0.38 * Math.sin(a)), scale * 0.74);
+        obj.rotation.set(0, a, 0);
+        obj.updateMatrix();
+        scrub.setColorAt(scrub.count, color.setRGB(0.86 + 1.76 * tint, 1.47, 0.72));
         scrub.setMatrixAt(scrub.count++, obj.matrix);
       }
     }
@@ -393,26 +464,32 @@ function markings(root, geo) {
   batch(verge);
 }
 
-export function mainland(scene, geo, leafSources) {
+export function mainland(scene, geo, leafSources, pads) {
   const root = group(scene);
   root.name = 'Южный край';
-  for (const b of landRects) geo.add({ ...b, bottom: -3, top: level });
+  for (const b of landRects) geo.add({ ...b, bottom: -3, top: level, terrain: true });
   const zones = [];
   const zone = (g, x, z, range) => zones.push({ g, x, z, r2: range * range });
   const animate = landmarks(root, geo, zone);
   markings(root, geo);
-  const trees = woodland(geo);
+  const hills = relief(pads);
+  const trees = woodland(geo, hills.sample);
+  geo.setRelief(hills);
   if (leafSources)
-    for (const [x, z, h, , tint] of trees) if (tint >= 0.29) leafSources.push({ x, y: level + h * 0.64, z });
-  terrain(root, trees);
+    for (const [x, z, h, , tint, foot] of trees)
+      if (tint >= 0.29) leafSources.push({ x, y: foot + h * 0.64, z });
+  const ground = terrain(root, trees, hills.sample);
   const coast = embankments(root, level);
   const wood = forest(root, trees);
-  const grass = undergrowth(root, geo);
+  const grass = undergrowth(root, geo, trees);
+  const litter = forestFloor(root, geo);
   return (p, t) => {
     for (const { g, x, z, r2 } of zones) g.visible = (p.x - x) ** 2 + (p.z - z) ** 2 < r2;
+    ground(p);
     coast(p);
     wood(p);
     grass(p);
+    litter(p);
     animate(t, p);
     if (!p.campaign?.done.dam) return 0;
     const [, x, z] = landSites.dam;

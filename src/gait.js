@@ -42,3 +42,27 @@ export function runPhase(phase, speed) {
   const step = 4 * Math.PI;
   return (phase + 1 + (stretch * Math.sin((phase - 0.06) * step)) / step) % 1;
 }
+
+// Render inertia is separate from travel speed. The physical stride clock
+// stops at a barrier, but the captured upper body takes time to settle.
+export function gaitBlend() {
+  let velocity = 0;
+  return {
+    run: 0,
+    speed: 0,
+    dt: 0,
+    update(speed, dt) {
+      const x = clamp((speed - 2.25) / 2.45, 0, 1);
+      const target = x * x * (3 - 2 * x);
+      this.dt = dt;
+      const rate = 34;
+      const error = this.run - target;
+      const impulse = (velocity + rate * error) * dt;
+      const decay = Math.exp(-rate * dt);
+      velocity = (velocity - rate * impulse) * decay;
+      this.run = target + (error + impulse) * decay;
+      if (Math.abs(this.run - target) < 0.00001 && Math.abs(velocity) < 0.001) this.run = target;
+      if (speed >= 2.25 || !this.run) this.speed = speed;
+    },
+  };
+}

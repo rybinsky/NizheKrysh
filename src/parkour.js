@@ -5,11 +5,16 @@ const duration = 1.03;
 // A full shoulder roll needs enough clearance to recover on both feet.
 // Use the narrow and broad collision checks again while moving since a
 // door or an actor can cross the line after the initial clearance test.
+function support(p, geo, x, z) {
+  const h = geo.relief?.(p.x, p.z);
+  return Math.abs(h - p.y) < 0.001 ? geo.relief(x, z) : p.y;
+}
 function pass(p, r, geo, d, people) {
   const x = p.x + r.dx * d,
     z = p.z + r.dz * d;
   if (Math.max(Math.abs(x), Math.abs(z)) > worldLimit) return false;
-  if (Math.abs(geo.floor(x, z, p.y + 0.08, 0) - p.y) > 0.08 || !geo.clear(x, p.y, z, 0.41)) return false;
+  const y = support(p, geo, x, z);
+  if (Math.abs(geo.floor(x, z, y + 0.08, 0) - y) > 0.08 || !geo.clear(x, y, z, 0.41)) return false;
   for (const a of people) {
     if (
       a.hp > 0 &&
@@ -22,6 +27,7 @@ function pass(p, r, geo, d, people) {
   return true;
 }
 export function beginRoll(p, geo, f = 0, h = 0, people = []) {
+  if (p.low || p.prone) return 'Сначала встань · Ctrl';
   if (p.roll || p.rollWait > 0) return 'Восстанови равновесие';
   if (!p.grounded || p.swimming || p.transition || p.driving) return 'Перекат только на земле';
   if (p.energy < 22 || p.tired) return 'Для переката нужно 22 энергии';
@@ -53,6 +59,7 @@ export function advanceRoll(p, geo, dt, people = []) {
       r.stopped = true;
       break;
     }
+    p.y = support(p, geo, p.x + r.dx * d, p.z + r.dz * d);
     p.x += r.dx * d;
     p.z += r.dz * d;
     r.moved += d;

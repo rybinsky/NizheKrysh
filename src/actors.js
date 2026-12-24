@@ -9,7 +9,7 @@ import { delta } from './route.js';
 import { group, box, rod, batch } from './model.js';
 import { surface, halo } from './textures.js';
 import { pistol, hatchet } from './combatArt.js';
-import { residents } from './residents.js';
+import { residents, fabric } from './residents.js';
 import { dress } from './outfits.js';
 const Q = () => new T.Quaternion();
 const { smoothstep, clamp } = T.MathUtils;
@@ -139,6 +139,45 @@ function bones(root) {
   for (const [key, name] of Object.entries(names)) keys[key] = keys[name];
   return keys;
 }
+// Cache the open and closed poses in each phalanx's own frame. Neither
+// avatar needs a specific bone convention and the idle clips stay untouched.
+function fingers(joints, side) {
+  const s = side === 'l' ? 1 : -1;
+  const get = (name) => joints[side + name].getWorldPosition(new T.Vector3());
+  const across = get('Index1').sub(get('Pinky1')).normalize();
+  const along = get('Mid1').sub(get('Hand')).normalize();
+  const inward = new T.Vector3().crossVectors(along, across).multiplyScalar(s).normalize();
+  const hinge = new T.Vector3().crossVectors(along, inward).normalize();
+  const pose = [];
+  for (const digit of ['Thumb', 'Index', 'Mid', 'Ring', 'Pinky']) {
+    const thumb = digit === 'Thumb';
+    const spread = digit === 'Pinky' ? 1.07 : digit === 'Index' ? 0.92 : 1;
+    const cross = thumb
+      ? get('Thumb2')
+          .sub(get('Thumb1'))
+          .cross(inward.clone().addScaledVector(along, 0.6).addScaledVector(across, -0.48))
+          .normalize()
+      : hinge;
+    const angles = thumb ? [0.63, 0.52, 0.43] : [1.28, 1.57, 0.96];
+    for (let n = 0; n < 3; n++) {
+      const bone = joints[side + digit + (n + 1)];
+      const axis = cross.clone().applyQuaternion(bone.parent.getWorldQuaternion(Q()).invert());
+      const open = bone.quaternion.clone();
+      const closed = Q()
+        .setFromAxisAngle(axis, angles[n] * spread)
+        .multiply(open);
+      pose.push({ bone, open, closed, trigger: digit === 'Index' });
+    }
+  }
+  let curl = 0.17,
+    index = curl;
+  return (dt, target, trigger = target) => {
+    curl = toward(curl, target, dt, 23);
+    index = toward(index, trigger, dt, 24);
+    for (const { bone, open, closed, trigger } of pose)
+      bone.quaternion.slerpQuaternions(open, closed, trigger ? index : curl);
+  };
+}
 export async function loadActors() {
   const data = (id) => {
     const raw = atob(document.getElementById(id).textContent.trim());
@@ -155,6 +194,7 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
     joints = bones(body);
   root.add(body);
   dress(body, joints, i, female, hostile, hero);
+  const coat = fabric(body.getObjectByName('Jacket'));
   if (!hero) body.scale.set(0.96 + 0.041 * (i % 4), 0.956 + (i % 5) * 0.016, 0.97 + 0.033 * (i % 3));
   body.traverse((o) => {
     if (!o.isMesh) return;
@@ -191,6 +231,12 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
     const eye = body.getObjectByName(name);
     return { eye, base: eye.quaternion.clone(), center: eye.position.clone() };
   });
+  const left = fingers(joints, 'l'),
+    right = fingers(joints, 'r');
+  const grip = (dt, l, r, index = r) => {
+    left(dt, l);
+    right(dt, r, index);
+  };
   const civil = !hero && !hostile;
   const breathRate = 1.42 + (i % 7) * 0.078;
   const feet = new T.Vector3(),
@@ -326,7 +372,7 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
     }
     return actions.Run.time / rt;
   }
-  return { root, body, joints, move, lookAt };
+  return { root, body, joints, move, lookAt, grip, coat };
 }
 function direct(root, bone, child, to, opacity) {
   if (!child || opacity < 0.003) return;
@@ -337,7 +383,7 @@ function direct(root, bone, child, to, opacity) {
   bone.quaternion.slerp(shift, opacity);
 }
 export function inhabitant(scene, i, worker = false) {
-  const { root, body, joints, move, lookAt } = actor(scene, !worker, i, false, false);
+  const { root, body, joints, move, lookAt, grip, coat } = actor(scene, !worker, i, false, false);
   let last = 0,
     guard = 0,
     attention = 0,
@@ -353,6 +399,7 @@ export function inhabitant(scene, i, worker = false) {
     animate(t, speed, alarm, player, fallen = 0, stun = 0, hitSide = 1) {
       const dt = Math.min(0.08, Math.max(0, t - last));
       last = t;
+      coat(dt);
       const hurt = clamp(stun / 0.34, 0, 1);
       move(dt, speed, Math.max(fallen, smoothstep(hurt, 0.55, 0.86)));
       guard = toward(guard, alarm ? 1 : 0, dt, alarm ? 12 : 5);
@@ -397,6 +444,12 @@ export function inhabitant(scene, i, worker = false) {
       const wave = i % 3 === 0,
         invite = i % 3 === 1;
       const explain = envelope(contact % (6.1 + (i % 4) * 0.76), 3.68, 0.48, 0.49, 0.72);
+      const idle = (0.16 + 0.19 * smoothstep(speed, 0.5, 3)) * (1 - fallen);
+      grip(
+        dt,
+        idle * (1 - attention * (dominant === -1 ? greet : explain)),
+        idle * (1 - attention * (dominant === 1 ? greet : explain)),
+      );
       const settle = envelope(phase, 2.8, 0.45, 0.52, 0.58) * (1 - attention) * still;
       for (const side of ['Left', 'Right']) {
         const sign = side === 'Left' ? -1 : 1;
@@ -447,7 +500,7 @@ export function inhabitant(scene, i, worker = false) {
 export function raiders(scene) {
   let id = 0;
   return (gun, mate) => {
-    const { root, joints, move, body } =
+    const { root, joints, move, body, grip, coat, lookAt } =
       mate != null
         ? actor(scene, mate === 1, [6, 3, 15][mate], false, false)
         : actor(scene, id === 5, id++, true, false);
@@ -476,20 +529,53 @@ export function raiders(scene) {
     }
     let lift = 0,
       flinchWeight = 0;
-    function pose(b, t, dt, moving, swim) {
+    let eyeContact = 0,
+      turnHead = 0,
+      pitchHead = 0;
+    function pose(b, t, dt, moving, swim, player, enemy) {
       const fall = Math.min(1, b.fall * 1.67);
       root.position.set(b.x, b.y + 0.08 * fall, b.z);
       root.rotation.y += delta(b.yaw - root.rotation.y) * (dt ? 1 - Math.exp(-dt * 12) : 1);
       root.rotation.x = fall * 1.48;
+      coat(dt, swim);
       if (!root.visible) return;
       body.position.set(0, 0, 0);
       body.rotation.set(0, 0, 0);
       flinchWeight = toward(flinchWeight, b.stun > 0 ? Math.min(1, b.stun * 9) : 0, dt, b.stun ? 34 : 13);
       move(dt, !swim && moving ? (b.alert ? 3.28 : 1.04) : 0, Math.max(fall, flinchWeight * 0.83));
       const attack = b.swing / 0.39;
-      lift += ((b.windup || attack ? 1 : b.alert && gun ? 0.77 : 0) - lift) * (1 - Math.exp(-dt * 11));
+      // A companion can hurry to catch the player without drawing a bead on them.
+      const ready = mate == null ? b.alert : enemy;
+      lift += ((b.windup || attack ? 1 : ready && gun ? 0.77 : 0) - lift) * (1 - Math.exp(-dt * 11));
+      if (mate != null && player && !swim) {
+        const dx = b.x - player.x,
+          dz = b.z - player.z;
+        const dist = Math.hypot(dx, dz);
+        const relative = delta(Math.atan2(dx, dz) - root.rotation.y);
+        const near = !enemy && !fall && !b.stun && dist < 4.7 && Math.abs(relative) < 1.47;
+        const tilt = Math.atan2(
+          player.y + 1.61 - 0.46 * (player.duck || 0) - b.y - 1.68 * body.scale.y,
+          Math.max(0.4, dist),
+        );
+        eyeContact = near ? eyeContact + dt : 0;
+        const nod = envelope(eyeContact, 0.21, 0.18, 0.036, 0.26);
+        turnHead = toward(turnHead, near ? clamp(relative, -0.83, 0.83) : 0, dt, 10);
+        pitchHead = toward(pitchHead, near ? tilt - 0.091 * nod : -0.045, dt, 9);
+        const weight = (1 - fall) * (1 - flinchWeight) * (1 - lift);
+        adjust(root, joints.Spine2, Y, 0.18 * weight * turnHead);
+        lookAt(turnHead, pitchHead, weight * 0.95);
+        body.getObjectByName('Head').morphTargetInfluences[1] =
+          weight * envelope(eyeContact, 0.14, 0.42, 0.61, 0.81) * 0.51;
+      }
       const phase = b.windup > 0 ? 0.53 * (1 - b.windup / 0.54) : 1 - 0.47 * attack;
       const m = stroke(true, 1 - phase);
+      const hold = swim ? 0 : 1 - fall;
+      grip(
+        dt,
+        hold * (0.22 + (gun ? 0.5 * lift : 0.2 * m.guard)),
+        hold * 0.87,
+        hold * (gun ? 0.35 + 0.15 * attack : 0.86),
+      );
       if (swim) swimPose(root, body, joints, moving ? 1.94 : 0, t * 5.2 + b.id);
       else {
         if (!gun) transfer(root, joints, m);

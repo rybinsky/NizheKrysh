@@ -9,13 +9,15 @@ const keys = [
   'field',
   'horizon',
   'facade',
-  'birch',
   'surfaces',
   'interior',
   'cabin',
 ];
 export function decoded() {
-  return Promise.all(keys.map((key) => document.getElementById(key).decode()));
+  const images = keys.map((key) => document.getElementById(key));
+  return Promise.all(
+    [...images, ...document.querySelectorAll('[data-botany]')].map((image) => image.decode()),
+  );
 }
 const cache = new Map();
 // Upload only the selected tile of a material atlas. Inset UVs keep the borders

@@ -315,7 +315,7 @@ export function formation(mates, bots, api, ground, move, visible, trace, injury
         if (!moving && gap < 7)
           a.yaw += delta(Math.atan2(a.x - p.x, a.z - p.z) - a.yaw) * Math.min(1, dt * 4);
       }
-      a.art.pose(a, t, dt, moving, swim);
+      a.art.pose(a, t, dt, moving, swim, p, foe);
       if (data) Object.assign(data.pos, { x: a.x, y: a.y, z: a.z });
     }
   };

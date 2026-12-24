@@ -180,7 +180,11 @@ export function atmosphere(scene, env, sun, key, hemi) {
   rock=mix(rock,vec3(min(.186,gray*.385))*vec3(.86,.79,.74),oldGlow);
   rock=mix(vec3(gray*.74,gray*.856,gray)*(1.-.86*oldGlow),rock,.19+.64*exp(-d*5.)*day);
   rock*=mix(vec3(.027,.05,.086),vec3(.93,.986,.99),day);
-  rock=mix(fogTint,rock,smoothstep(-.03,.119,el)*(.97-.92*rain));
+  // Haze differs by valley depth. The lower, forested ridges stay
+  // readable behind the trees without drawing a dark horizontal band.
+  float valley=.051*texture2D(clouds,n.xz*.89+vec2(.13,.28)).r;
+  float aerial=smoothstep(-.036,.15+valley,el);
+  rock=mix(fogTint,rock,(.26+.54*aerial)*(.99-.89*rain));
   rgb=mix(rgb,rock,land);
   float disc=(1.-smoothstep(.007,.009,d))*15.;
   float sunVisibility=smoothstep(.17,.24,sun.y)*(1.-rain);
@@ -199,7 +203,7 @@ export function atmosphere(scene, env, sun, key, hemi) {
   const light = new T.Color(0xffcd8e),
     blue = new T.Color(0xabbfe5),
     sunlight = new T.Color(0xfff4e9),
-    mist = new T.Color(0xb5bab8),
+    mist = new T.Color(0xa7b2b7),
     overcast = new T.Color(0x566b79);
   let wind = 0;
   return (cam, clock, dt, water) => {
@@ -208,6 +212,7 @@ export function atmosphere(scene, env, sun, key, hemi) {
     uniforms.wind.value = wind;
     uniforms.time.value = clock;
     sun.copy(sunPosition(clock));
+    breeze.sun.copy(sun);
     const day = T.MathUtils.smoothstep(sun.y, -0.118, 0.112),
       beam = T.MathUtils.smoothstep(sun.y, 0.135, 0.235) * (1 - wet);
     breeze.darkness.value = 1 - day;

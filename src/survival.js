@@ -142,14 +142,14 @@ export async function launch(restore, roadStart = false) {
   land.trees.push(...coast.trees);
   const geo = space([...land.solids, ...houses.solids, ...stationBlockers], houses.windows);
   const updateWind = windfarm(scene, geo);
-  const updateMainland = mainland(scene, geo);
+  const updateMainland = mainland(scene, geo, land.trees);
   const updateOutposts = outposts(scene, geo);
   const field = fieldStock(geo);
   land.blocks.push(...landRects, ...islandRects, ...turbines);
   sky.shoreline?.([...land.blocks, ...houses.blocks.slice(6)]);
   const clearingTick = encampment(scene, geo);
   const sight = clearSight(scene.children.filter((o) => o.isGroup));
-  const outside = environment(scene, land.trees, plots);
+  const outside = environment(scene, land.trees, plots, geo);
   const p = fresh(),
     keys = new Set();
   let t = 0,
@@ -2089,6 +2089,7 @@ export async function launch(restore, roadStart = false) {
       land.tick(t, dt, p);
       coast.tick(t, dt, p);
     }
+    breeze.trample.value.set(p.x, p.y, p.z, p.driving ? 1.64 : 0.71);
     clearingTick(p, t);
     const spill = updateMainland(p, t);
     updateWind(p, t, dt);

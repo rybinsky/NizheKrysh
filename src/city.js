@@ -1,7 +1,8 @@
+import { forest } from './woodland.js';
 import { moorSkiff } from './skiffs.js';
 import { tenement, detailStation } from './architecture.js';
 import { clearSight } from './camera.js';
-import { environment, foliageMotion, breeze } from './weather.js';
+import { environment, breeze } from './weather.js';
 import { height } from './hydrodynamics.js';
 import { moored, tether } from './contact.js';
 import * as T from 'three';
@@ -67,31 +68,13 @@ export function district(s) {
     slate = surface(2, 0x9cc3c7, 0.56, 0.08),
     warm = basic(0xffca78),
     scarlet = surface(0, 0xff9475, 0.52);
-  const thin = new T.PlaneGeometry(1, 1, 13, 22),
-    seeds = [];
-  const foliage = [0xffe2b5, 0xeca05e, 0xa7b871].map(
-    (color) =>
-      new T.MeshStandardMaterial({
-        map: photo('birch'),
-        color,
-        emissive: color,
-        emissiveMap: photo('birch'),
-        emissiveIntensity: 0.073,
-        side: T.DoubleSide,
-        alphaTest: 0.4,
-        roughness: 0.91,
-      }),
-  );
-  foliage.forEach(foliageMotion);
+  const seeds = [],
+    trees = [];
   function tree(b, x, h, z, H) {
     b.updateWorldMatrix(true, false);
-    seeds.push(new T.Vector3(x, h + H * 0.69, z).applyMatrix4(b.matrixWorld));
-    let mat = foliage[Math.floor(roll() * 3)];
-    let a = roll() * 2;
-    for (let i = 0; i < 2; i++) {
-      const crown = mesh(b, thin, mat, x, h + H * 0.475, z, H * 0.69, H, 1);
-      crown.rotation.y = a + (i * Math.PI) / 2;
-    }
+    const pt = new T.Vector3(x, h, z).applyMatrix4(b.matrixWorld);
+    seeds.push(pt.clone().add(new T.Vector3(0, H * 0.69, 0)));
+    trees.push([pt.x, pt.z, H, roll() * 6.28, roll(), pt.y]);
   }
   const bar = surface(2, 0xa09a8d, 0.47, 0.33);
   const rail = (p, x, y, z, w, h) => {
@@ -341,11 +324,13 @@ export function district(s) {
   const beacon = halo(s, 47, 31.85, -18, 5.9, 0xff330b, 0.86);
   batch(p);
   batch(boom);
+  const treesAt = forest(p, trees);
   const outdoors = environment(s, seeds);
   return {
     rects,
     sight: clearSight([p, boom]),
     tick(t, b, dt) {
+      treesAt(b);
       outdoors(t, dt, b);
       for (const ride of skiffs) ride(t, dt, b);
       for (let { b: obj, body: o } of buoys) {

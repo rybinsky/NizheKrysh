@@ -114,7 +114,8 @@ function pack(p, m) {
   p.updateMatrixWorld();
   p.traverse((o) => {
     if (!o.isMesh) return;
-    const mat = o.material.map || o.material === m.house?.light ? o.material : m.trim;
+    const mat =
+      o.material.map || o.material.isMeshBasicMaterial || o.material === m.house?.light ? o.material : m.trim;
     const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
     const n = g.attributes.position.count;
     if (!g.index) g.setIndex(Array.from({ length: n }, (_, i) => i));
@@ -130,7 +131,7 @@ function pack(p, m) {
   for (const [mat, parts] of batches) {
     const geo = mergeGeometries(parts);
     const o = mesh(p, geo, mat, 0, 0, 0);
-    o.castShadow = o.receiveShadow = mat !== m.shadow;
+    o.castShadow = o.receiveShadow = !mat.isMeshBasicMaterial;
     for (const g of parts) g.dispose();
   }
   return p;
@@ -792,3 +793,6 @@ export function campArt(scene) {
   }
   return { sync, preview, tick };
 }
+
+// Shared construction tools for the supply post and portable camp.
+export { materials as campMaterials, pack as bakeCamp, textile, shadow, round };

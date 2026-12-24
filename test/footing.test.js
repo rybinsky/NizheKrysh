@@ -249,3 +249,95 @@ test('Companions use civilian rigs independently of hostile spawn order', () => 
   assert.ok(companions[2].root.getObjectByName('hair_man'));
   for (let i = 0; i < 6; i++) assert.ok(make(true).root.getObjectByName(i === 5 ? 'hair_wom' : 'hair_man'));
 });
+
+test('Gloved fingers close on impact, leave the trigger finger free and extend during swimming', () => {
+  const { p, tick, bone, pos, fight } = rig();
+  const jacket = bone('Jacket');
+  const { skinIndex, skinWeight } = jacket.geometry.attributes;
+  const relax = () => {
+    for (let n = 0; n < 25; n++) tick();
+  };
+  relax();
+  const middle = bone('rMid2');
+  const index = bone('rIndex2');
+  const open = middle.quaternion.clone();
+  const straight = index.quaternion.clone();
+  const reach = () => pos('rMid3').distanceTo(pos('rHand'));
+  const rest = reach();
+  const weights = new Set();
+  for (let i = 0; i < skinIndex.count; i++) {
+    if (skinWeight.getX(i)) weights.add(jacket.skeleton.bones[skinIndex.getX(i)].name);
+    if (skinWeight.getY(i)) weights.add(jacket.skeleton.bones[skinIndex.getY(i)].name);
+  }
+  for (const side of ['l', 'r'])
+    for (const finger of ['Thumb', 'Index', 'Mid', 'Ring', 'Pinky'])
+      for (let i = 1; i <= 3; i++) assert.ok(weights.has(side + finger + i));
+  fight.swing = 0.58;
+  relax();
+  assert.ok(reach() < rest - 0.055);
+  assert.ok(middle.quaternion.angleTo(open) > 1);
+  fight.swing = 0;
+  p.weapon = 'pistol';
+  fight.aim = 1;
+  relax();
+  assert.ok(index.quaternion.angleTo(straight) < 0.4);
+  assert.ok(middle.quaternion.angleTo(open) > 0.9);
+  p.swimming = true;
+  p.grounded = false;
+  relax();
+  assert.ok(reach() > rest);
+});
+
+test('Pack responds to a landing, settles without drift and dries with the jacket', () => {
+  const { p, tick, bone } = rig();
+  p.gear = { pack: true };
+  tick();
+  const bag = bone('Спасательный рюкзак');
+  const start = bag.position.clone();
+  const material = bag.children.find((o) => o.material?.roughness === 0.74).material;
+  const cloth = bone('Jacket').material;
+  const shader = { vertexShader: '', fragmentShader: '', uniforms: {} };
+  cloth.onBeforeCompile(shader);
+  const water = shader.uniforms.fabricWater;
+  assert.equal(water.value, 0);
+  p.grounded = false;
+  p.vy = -6;
+  tick();
+  p.grounded = true;
+  p.vy = 0;
+  tick();
+  assert.ok(bag.position.distanceTo(start) > 0.005);
+  for (let n = 0; n < 60; n++) tick();
+  assert.ok(bag.position.distanceTo(start) < 0.00001);
+  p.swimming = true;
+  p.grounded = false;
+  for (let n = 0; n < 60; n++) tick();
+  assert.ok(water.value > 0.95);
+  const wet = material.roughness;
+  p.swimming = false;
+  p.grounded = true;
+  for (let n = 0; n < 120; n++) tick();
+  assert.ok(water.value > 0.8 && water.value < 0.95);
+  assert.ok(material.roughness > wet && material.roughness < 0.74);
+});
+
+test('A companion running to the player keeps the pistol lowered and looks up before engaging a foe', () => {
+  const mate = raiders(new Scene())(true, 1);
+  const p = { x: 0, y: 1.25, z: -1.74, duck: 0 };
+  const b = { x: 0, y: 1.25, z: 0, yaw: 0, fall: 0, stun: 0, windup: 0, swing: 0, alert: 1 };
+  let t = 0;
+  function pose(enemy) {
+    for (let i = 0; i < 36; i++) mate.pose(b, (t += 1 / 60), 1 / 60, false, false, p, enemy);
+    return mate.muzzle.getWorldPosition(new Vector3()).y;
+  }
+  const low = pose(null);
+  const face = mate.root.getObjectByName('Head');
+  assert.ok(face.morphTargetInfluences[1] > 0.28);
+  const upright = mate.root.getObjectByName('head').quaternion.clone();
+  p.duck = 1;
+  pose(null);
+  assert.ok(upright.angleTo(mate.root.getObjectByName('head').quaternion) > 0.082);
+  const high = pose({ x: 0, z: -7 });
+  assert.ok(high > low + 0.44);
+  assert.equal(face.morphTargetInfluences[1], 0);
+});

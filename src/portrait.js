@@ -95,9 +95,18 @@ export function portrait(body, i, female, hostile, hero) {
   const aged = type === 2 || type === 3 || type === 6;
   const hair = body.getObjectByName(female ? 'hair_wom' : 'hair_man');
   hair.material = hair.material.clone();
-  hair.material.color.set(tint).multiplyScalar(female ? 1.55 : 1.45);
+  hair.material.color.set(tint).multiplyScalar(female ? 1.85 : 1.8);
   hair.material.alphaTest = female ? 0.235 : 0.155;
-  hair.material.roughness = 0.74;
+  hair.material.roughness = 0.62;
+  hair.material.onBeforeCompile = (shader) => {
+    // Light scattered along the fine outer strands follows their silhouette.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `float edgeLight = 1.-abs(dot(normal,normalize(vViewPosition)));
+       outgoingLight += sqrt(max(outgoingLight,vec3(0.))) * vec3(.16,.126,.1) * edgeLight*edgeLight;
+       #include <opaque_fragment>`,
+    );
+  };
   // Eyebrows are part of the albedo. Suppress the two hard-edged brow cards.
   body.getObjectByName('eyebrow').visible = false;
   const head = body.getObjectByName('Head');
@@ -173,6 +182,7 @@ export function portrait(body, i, female, hostile, hero) {
   skin.normalScale.set(0.45, 0.45);
   const map = photo(type > 3 ? 'crew' : 'locals');
   skin.onBeforeCompile = (shader) => {
+    shader.uniforms.eyeLevel = { value: centre };
     shader.uniforms.cropColor = { value: new T.Color(tint).multiplyScalar(0.39) };
     shader.uniforms.dermis = { value: map };
     shader.vertexShader =
@@ -182,7 +192,7 @@ export function portrait(body, i, female, hostile, hero) {
         '#include <begin_vertex>\n faceCoord=registration;headLocal=position;',
       );
     shader.fragmentShader =
-      'uniform sampler2D dermis; uniform vec3 cropColor; varying vec3 headLocal; varying vec3 faceCoord;\n' +
+      'uniform float eyeLevel; uniform sampler2D dermis; uniform vec3 cropColor; varying vec3 headLocal; varying vec3 faceCoord;\n' +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -196,6 +206,14 @@ export function portrait(body, i, female, hostile, hero) {
        float scalp=smoothstep(hairline-.014,hairline+.005,headLocal.y)*(1.-smoothstep(.072,.086,abs(headLocal.x)));
        diffuseColor.rgb=mix(diffuseColor.rgb,cropColor,.89*scalp);
     `,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+       vec2 faceXY = vec2(headLocal.x, eyeLevel-headLocal.y);
+       float tZone = (1.-smoothstep(.008,.03,abs(faceXY.x))) * (1.-smoothstep(.041,.061,faceXY.y));
+       float lips = 1.-smoothstep(.56,1.,length((faceXY-vec2(0.,.073))/vec2(.029,.012)));
+       roughnessFactor -= faceCoord.z*(.11*tZone+.14*lips);`,
         )
         .replace(
           '#include <opaque_fragment>',

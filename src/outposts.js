@@ -1,8 +1,8 @@
+import { groundCover } from './botany.js';
+import { forest, grassTuft } from './woodland.js';
 import * as T from 'three';
 import { group, box, cyl, rod, mesh, label, batch, basic, ring, TAU } from './model.js';
-import { halo, surface, photo } from './textures.js';
-import { foliageMotion } from './weather.js';
-import { grassTuft } from './upland.js';
+import { halo, surface } from './textures.js';
 import { sites, postSupply } from './campaign.js';
 import { islandRects } from './frontier.js';
 import { distance } from './route.js';
@@ -182,19 +182,9 @@ function icebreaker(p, m, solid) {
 function grove(land, s, solid) {
   let seed = s.id === 'clinic' ? 874 : 3594;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const crown = new T.PlaneGeometry(1, 1, 2, 5);
-  const bark = surface(3, 0x998479, 0.96);
-  const foliage = foliageMotion(
-    new T.MeshStandardMaterial({
-      side: T.DoubleSide,
-      map: photo('birch'),
-      color: s.id === 'clinic' ? 0xe5b789 : 0x98ac82,
-      roughness: 0.96,
-      alphaTest: 0.41,
-    }),
-  );
+  const trees = [];
   const tuft = grassTuft(random);
-  const grass = new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 0.98 });
+  const { mat: grass } = groundCover();
   const crag = new T.DodecahedronGeometry(1, 1);
   const stones = surface(1, 0x686258, 0.91, 0.02);
   for (const k of signs) {
@@ -202,11 +192,8 @@ function grove(land, s, solid) {
       const x = k * (16.6 + random() * 10),
         z = -27 + random() * 55,
         h = 5 + random() * 8;
-      const tree = group(land, x, 0, z);
-      cyl(tree, bark, 0, h * 0.204, 0, h * 0.009, h * 0.42);
       solid(x, z, 0.2, 0.2, h * 0.48);
-      for (let j = 0; j < 3; j++)
-        mesh(tree, crown, foliage, 0, h * 0.498, 0, h * 0.64, h, 1).rotation.y = i * 2.14 + 1.047 * j;
+      trees.push([x, z, h, i * 2.14, 0.5 + 0.49 * Math.sin(x * z)]);
     }
     for (let i = 0; i < 240; i++) {
       const x = k * (6 + random() * 21),
@@ -222,6 +209,7 @@ function grove(land, s, solid) {
       solid(x, z, 5.8, 5.3, h - 0.92);
     }
   }
+  return forest(land, trees, 0, s);
 }
 
 function stationArt(scene, s, m, geo) {
@@ -254,7 +242,7 @@ function stationArt(scene, s, m, geo) {
   for (const k of signs) box(aid, white, 0, 0, 0, k > 0 ? 0.32 : 0.1, k > 0 ? 0.1 : 0.32, 0.025);
   for (let i = 0; i < 3; i++) box(parts, ochre, (i - 1) * 0.15, 0, 0, 0.088, 0.23, 0.03);
   batch(panel);
-  let mount;
+  let mount, treesAt;
   if (s.island) {
     const land = group(hub);
     dock(land, m, s, solid);
@@ -264,7 +252,7 @@ function stationArt(scene, s, m, geo) {
     else {
       const rock = new T.DodecahedronGeometry(1, 0);
       const stone = surface(1, 0x585453, 0.94);
-      grove(land, s, solid);
+      treesAt = grove(land, s, solid);
       for (let i = 0; i < 60; i++) {
         const x = (i % 2 ? 1 : -1) * (21 + 6 * Math.sin(i * 2.357)),
           z = 27 * Math.cos(i * 0.73);
@@ -290,6 +278,7 @@ function stationArt(scene, s, m, geo) {
     const d = distance(p, s);
     hub.visible = d < 430;
     if (!hub.visible) return;
+    treesAt?.(p);
     panel.visible = d < 109;
     const mode = p.campaign.done[s.id];
     badge.visible = !!mode && panel.visible;

@@ -1,9 +1,11 @@
+import { groundCover } from './botany.js';
+import { forest, grassTuft } from './woodland.js';
 import { rifle, shotgun, pistol } from './combatArt.js';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { basic, batch, box, canvas, cyl, group, mesh, v, weather } from './model.js';
 import { photo, surface, halo } from './textures.js';
-import { foliageMotion, breeze } from './weather.js';
+import { breeze } from './weather.js';
 
 import { plots } from './expedition.js';
 
@@ -382,55 +384,6 @@ function marquee(text, bg, ink) {
   });
 }
 
-// Tapered bent strips sharing one wind field and one draw call per island.
-function grasses(random) {
-  const pos = [],
-    uv = [],
-    indices = [],
-    colors = [];
-  for (let i = 0; i < 24; i++) {
-    const a = random() * 6.28,
-      x = random() - 0.5,
-      z = random() - 0.5,
-      r = 0.009 + random() * 0.015,
-      H = 0.104 + random() * 0.32;
-    const col = new T.Color([0xdab465, 0xabab60, 0xc6b773, 0x8d8547][i % 4]);
-    const k = pos.length / 3;
-    for (let j = 0; j < 3; j++) {
-      const t = j * 0.5;
-      for (let s of [-1, 1]) {
-        const u = s * r * (1 - t * 0.99),
-          b = t * t * 0.175;
-        pos.push(x + u * Math.cos(a) - b * Math.sin(a), t * H, z + u * Math.sin(a) + b * Math.cos(a));
-        uv.push(s * 0.5 + 0.5, t);
-        colors.push(
-          ...col
-            .clone()
-            .multiplyScalar(0.35 + t * 0.77)
-            .toArray(),
-        );
-      }
-    }
-    indices.push(k, k + 1, k + 2, k + 2, k + 1, k + 3, k + 2, k + 3, k + 4, k + 4, k + 3, k + 5);
-  }
-  const geo = new T.BufferGeometry();
-  for (const [n, d, s] of [
-    ['position', pos, 3],
-    ['color', colors, 3],
-    ['uv', uv, 2],
-  ])
-    geo.setAttribute(n, new T.Float32BufferAttribute(d, s));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  const mat = foliageMotion(
-    new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 0.91 }),
-  );
-  // Thin dry blades transmit sunlight even on the side facing away from the sun.
-  mat.emissive.setHex(0x483a18);
-  mat.emissiveIntensity = 0.56;
-  return { geo, mat };
-}
-
 export function islands(scene) {
   // Local seeded variation keeps cover and scenery stable between runs.
   let seed = 235771;
@@ -450,7 +403,6 @@ export function islands(scene) {
     cratePaint = surface(1, 0x5f705b, 0.72, 0.1),
     white = surface(1, 0xece6d4, 0.52, 0.27),
     ochre = surface(1, 0xffb934, 0.51, 0.27),
-    bark = surface(1, 0xaa9a83, 0.86, 0.05, 0.078),
     light = basic(0xffdfa0),
     red = basic(0xff401c);
   const groundMap = photo('surfaces', 1).clone();
@@ -458,21 +410,10 @@ export function islands(scene) {
   groundMap.repeat.set(11, 9);
   groundMap.needsUpdate = true;
   const boards = dockBoards();
-  const clump = grasses(random);
+  const clump = { ...groundCover(), geo: grassTuft(random, 24) };
   const stoneGeo = new T.IcosahedronGeometry(0.5, 0);
   const tireGeo = new T.TorusGeometry(0.284, 0.113, 8, 24);
-  const branchPlane = new T.PlaneGeometry(1, 1, 7, 12);
-  const birch = [0xe9c482, 0xb9bb7b, 0xf6df9c].map((color) =>
-    foliageMotion(
-      new T.MeshStandardMaterial({
-        color,
-        map: photo('birch'),
-        side: T.DoubleSide,
-        alphaTest: 0.42,
-        roughness: 0.9,
-      }),
-    ),
-  );
+  const grove = [];
   const signal = group(scene, 30, 26.68, -70);
   cyl(signal, red, 0, 0, 0, 0.165, 0.29);
   halo(signal, 0, 0, 0, 6, 0xff3916, 0.84);
@@ -640,55 +581,8 @@ export function islands(scene) {
   function tree(x, z, h, detail) {
     trees.push(v(x, level + h * 0.71, z));
     const r = h * 0.013;
-    for (let j = 0; j < 7; j++) {
-      const a = j * 2.4 + x,
-        ux = Math.cos(a),
-        uz = Math.sin(a);
-      const stone = mesh(
-        detail,
-        stoneGeo,
-        rope,
-        x + ux * 0.36,
-        level,
-        z + uz * 0.36,
-        0.81,
-        0.12 + j * 0.024,
-        0.65,
-      );
-      stone.rotation.y = -a;
-      rod(detail, bark, [x, level + 0.28, z], [x + 0.69 * ux, level - 0.026, z + 0.69 * uz], r * 0.53);
-    }
-    cyl(yard, bark, x, level + h * 0.232, z, r, h * 0.464);
     solid(x, z, r * 2, r * 2, level, level + h * 0.46);
-    for (let j = 0; j < 10; j++) {
-      const a = j * 2.4,
-        y = level + h * (0.22 + j * 0.024);
-      rod(
-        yard,
-        bark,
-        [x, y, z],
-        [x + h * 0.083 * Math.cos(a), y + h * 0.188, z + h * 0.076 * Math.sin(a)],
-        r * 0.29,
-      );
-      const spot = mesh(
-        detail,
-        stoneGeo,
-        black,
-        x + r * 0.932 * Math.cos(a),
-        level + h * j * 0.028 + 0.27,
-        z + r * 0.932 * Math.sin(a),
-        r * 1.24,
-        0.064,
-        r * 0.35,
-      );
-      spot.rotation.y = Math.PI * 0.5 - a;
-    }
-    const a = random() * 3,
-      mat = birch[Math.floor(random() * 3)];
-    for (let j = 0; j < 3; j++) {
-      const card = mesh(yard, branchPlane, mat, x, level + h * 0.5, z, h * 0.676, h, h * 0.44);
-      card.rotation.y = a + (j * Math.PI) / 3;
-    }
+    grove.push([x, z, h, random() * Math.PI * 2, 0.33 + 0.65 * random()]);
     for (let j = 0; j < 11; j++) {
       const a = j * 2.4;
       mesh(
@@ -1100,7 +994,8 @@ export function islands(scene) {
     for (const [x, z, h] of woods[i]) tree(x, z, h, detail);
     batch(detail);
     detail.traverse((o) => {
-      if (o.isMesh) o.castShadow = !!o.material.alphaTest || o.material === clump.mat;
+      if (o.isMesh) o.castShadow = !!o.material.alphaTest;
+      if (o.material === clump.mat) o.customDepthMaterial = clump.depth;
     });
     details.push({ detail, q, map, patches });
   });
@@ -1163,11 +1058,13 @@ export function islands(scene) {
     }
   }
   prune(yard);
+  const treesAt = forest(scene, grove);
   return {
     blocks,
     solids,
     trees,
     tick(t, dt, player) {
+      treesAt(player);
       signal.visible = t % 1.8 < 0.19 || (t % 1.8 > 0.36 && t % 1.8 < 0.55);
       led.visible = Math.sin(t * 5.71) > -0.71;
       for (const { detail, q } of details) {

@@ -12,7 +12,7 @@ import { clamp, delta } from './route.js';
 
 const Q = () => new T.Quaternion();
 export function survivor(scene, geo) {
-  const { root, body, joints: j, move, lookAt } = actor(scene);
+  const { root, body, joints: j, move, lookAt, grip: curl, coat } = actor(scene);
   root.name = 'Каскад 07';
   const wear = pack(root, j.Spine2);
   const equip = equipMotion();
@@ -96,7 +96,7 @@ export function survivor(scene, geo) {
       skiff = boat && boat.scale < 1;
     const swim = p.swimming && !p.transition;
     air += ((swim ? 1 : 0) - air) * (1 - Math.exp(-dt * 9));
-    wear(p, air);
+    wear(p, air, dt, coat(dt, swim));
     if (p.inCar || boat || !p.third || reach <= 0.75) balance(null);
     if (p.inCar && scene.userData.seatDriver) {
       feet.reset();
@@ -166,6 +166,13 @@ export function survivor(scene, geo) {
     const stride = move(dt, boat || swim || climb || p.roll ? 0 : step, 0, p.stepPhase);
     if (!boat && !swim && !climb) travel(p, stride, rise, held === 'fists' && !fight.swing);
     if (!boat) balance(p, dt, running, aim);
+    const fist = Math.max(guard, swing);
+    const loose = 0.14 + 0.24 * T.MathUtils.smoothstep(step, 1.6, 5.2);
+    if (swim || p.roll) curl(dt, 0, 0);
+    else if (boat || climb || fight.fishing) curl(dt, 0.56, 0.65);
+    else if (gun) curl(dt, 0.72 - 0.47 * reload, 0.85, 0.32 + 0.19 * fight.kick);
+    else if (held === 'axe') curl(dt, loose, 0.88);
+    else curl(dt, Math.max(loose, fist), Math.max(loose, fist));
     if (p.roll) {
       gear.visible = false;
       guard = 0;

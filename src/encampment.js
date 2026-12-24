@@ -1,6 +1,8 @@
+import { stoneSurface } from './banks.js';
 import * as T from 'three';
-import { batch, group, mesh, box, rod, cyl, ring, basic, label, canvas } from './model.js';
-import { halo, surface } from './textures.js';
+import { batch, group, mesh, box, rod, cyl, ring, basic, canvas } from './model.js';
+import { fieldStand } from './fieldStand.js';
+import { halo, surface, wire as curve } from './textures.js';
 import { breeze } from './weather.js';
 import { clearing, postOwner, districts } from './community.js';
 import { station } from './campaign.js';
@@ -23,68 +25,72 @@ function banner(parent, x, y, z, material, length, width) {
     shape.computeVertexNormals();
   };
 }
-function fieldStand(p, geo, x, z) {
-  const wood = surface(3, 0x8a6042),
-    steel = surface(2, 0x546561),
-    rope = 0x35271e,
-    paint = surface(1, 0x546459);
-  const base = group(p, x, 0, z);
-  const cloth = surface(1, 0x877754, 0.99, 0);
-  cloth.side = T.DoubleSide;
-  const cover = new T.PlaneGeometry(7.8, 4.2, 30, 16).rotateX(-Math.PI / 2);
-  const pos = cover.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const a = pos.getX(i),
-      b = pos.getZ(i);
-    pos.setY(i, 3.68 - Math.abs(a) * 0.36 + 0.043 * Math.cos(a * 9 + b * 0.6) - 0.2 * (1 - (b * 0.48) ** 2));
-  }
-  cover.computeVertexNormals();
-  mesh(base, cover, cloth, 0, 0, 0);
-  function solid(x, z, w, d, h, b = 0) {
-    geo.add({ x: x + base.position.x, z: z + base.position.z, bottom: 1.25 + b, top: 1.25 + h, w, d });
-  }
-  for (const side of [-1, 1]) {
-    for (const dx of [-3.74, 0, 3.74]) {
-      const h = 3.65 - 0.36 * Math.abs(dx);
-      cyl(base, wood, dx, h * 0.5, side * 1.99, 0.071, h);
-      solid(dx, side * 1.99, 0.16, 0.16, h);
-      for (let k = 0; k < 4; k++) cyl(base, rope, dx, h - 0.07 - k * 0.037, side * 1.99, 0.088, 0.021);
+// Closed rings taper into moving tips. Colour falls off toward the top of
+// each flame, exposing the gaps between the logs from every viewing angle.
+function flames(pit) {
+  const count = 12,
+    levels = 7,
+    sides = 7;
+  const geometry = new T.BufferGeometry();
+  const position = new T.BufferAttribute(new Float32Array(count * levels * sides * 3), 3).setUsage(
+    T.DynamicDrawUsage,
+  );
+  const colors = [],
+    indices = [];
+  for (let i = 0; i < count; i++)
+    for (let j = 0; j < levels; j++) {
+      const u = j / (levels - 1),
+        base = (i * levels + j) * sides;
+      for (let k = 0; k < sides; k++) {
+        const a = base + k,
+          b = base + ((k + 1) % sides);
+        if (j) indices.push(a, b, a - sides, a - sides, b, b - sides);
+        colors.push(2.8, 1.32 * (1 - u) ** 2, 0.21 * (1 - u) ** 4, 0.68 * (1 - u * u));
+      }
     }
-    rod(base, wood, [side * 3.74, 2.27, -2], [side * 3.74, 2.27, 2], 0.075);
-    rod(base, wood, [side * 3.74, 2.24, -2], [0, 3.62, -2], 0.09);
-  }
-  solid(0, 0, 7.6, 4.1, 3.34, 2.24);
-  rod(base, wood, [0, 3.67, -2], [0, 3.67, 2], 0.09);
-  for (let i = 0; i < 17; i++) box(base, wood, -3.64 + i * 0.451, 1.12, -2.02, 0.439, 2.25, 0.113);
-  solid(0, -2, 7.7, 0.21, 2.3);
-  const board = label('СОСНОВЫЙ ЛОГ', '#273a31', '#ffe8c7', 6);
-  box(base, board, 0, 2.79, 2.04, 3.32, 0.51, 0.07);
-  for (const side of [-1, 1]) rod(base, rope, [side * 1.4, 2.97, 2.02], [side * 1.4, 3.21, 2.02], 0.017);
-  // Maps, radio transceiver, enamel mugs and water canisters.
-  for (let j = 0; j < 5; j++) box(base, wood, -1, 0.87, 0.09 + j * 0.19, 3.23, 0.065, 0.186);
-  for (const a of [-2.44, 0.42])
-    for (const b of [0.14, 0.8]) box(base, steel, a, 0.43, b, 0.074, 0.86, 0.074);
-  solid(-1, 0.46, 3.23, 1, 0.91);
-  box(base, 0xc3ad83, -1.45, 0.914, 0.46, 0.8, 0.006, 0.58).rotation.y = -0.2;
-  box(base, paint, -0.1, 1.072, 0.4, 0.84, 0.33, 0.38);
-  for (let i = 0; i < 5; i++)
-    cyl(base, rope, -0.38 + i * 0.134, 1.002, 0.605, 0.038, 0.067).rotation.x = Math.PI / 2;
-  box(base, basic(0xff9246), -0.14, 1.135, 0.599, 0.49, 0.081, 0.01);
-  cyl(base, steel, 0.22, 1.58, 0.33, 0.012, 0.82);
-  for (let i = 0; i < 4; i++) {
-    const u = 1.11 + (i % 2) * 1.35,
-      low = i < 2 ? 0 : 0.79;
-    box(base, i % 3 ? paint : wood, u, 0.38 + low, 0, 1.25, 0.76, 0.98);
-    box(base, wood, u, low + 0.766, 0, 1.29, 0.064, 1);
-    for (const a of [-1, 1]) box(base, steel, u + a * 0.41, low + 0.39, 0, 0.069, 0.808, 1.03);
-    if (i < 2) solid(u, 0, 1.31, 1.08, 1.58);
-  }
-  for (const a of [-1, 1]) {
-    cyl(base, steel, 3.07, 0.54, a * 1.12, 0.343, 1.08);
-    solid(3.07, a * 1.12, 0.7, 0.7, 1.08);
-    for (const h of [0.06, 0.31, 0.78, 1.059]) cyl(base, rope, 3.07, h, a * 1.12, 0.352, 0.034);
-  }
-  batch(base);
+  geometry.setIndex(indices);
+  geometry.setAttribute('position', position);
+  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 4));
+  const mat = new T.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+    side: T.DoubleSide,
+    forceSinglePass: true,
+  });
+  const fire = mesh(pit, geometry, mat, 0, 0, 0);
+  fire.name = 'Пламя';
+  geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0.4, 0), 1);
+  const circle = Array.from({ length: sides }, (_, i) => [
+    Math.cos((2 * Math.PI * i) / sides),
+    Math.sin((2 * Math.PI * i) / sides),
+  ]);
+  return (t, heat) => {
+    mat.opacity = heat * 0.77;
+    for (let i = 0; i < count; i++) {
+      const phi = i * 2.4,
+        r = 0.304 * Math.sqrt(i / count);
+      const phase = t * (10 + 2 * Math.cos(phi)) + phi;
+      const height = heat * (0.51 - r * 0.59 + 0.068 * Math.sin(phase) + 0.03 * Math.cos(phase * 1.57));
+      for (let j = 0; j < levels; j++) {
+        const u = j / (levels - 1),
+          wave = phase - 6 * u;
+        const width = (1 - u) * (0.098 + 0.029 * Math.sin(wave) + 0.071 * Math.sin(u * Math.PI));
+        const x = r * Math.cos(phi) + u * (0.07 * Math.sin(wave) + u * 0.094 * breeze.gust.value);
+        const z = r * Math.sin(phi) + u * 0.064 * Math.cos(wave * 0.78);
+        for (let k = 0; k < sides; k++) {
+          position.setXYZ(
+            (i * levels + j) * sides + k,
+            x + circle[k][0] * width,
+            0.17 + u * height,
+            z + circle[k][1] * width,
+          );
+        }
+      }
+    }
+    position.needsUpdate = true;
+  };
 }
 // Convection lifts the embers and the same gust driving the canvas carries
 // them sideways. One draw call, independent of the number of sparks.
@@ -100,7 +106,7 @@ function firepit(pit) {
   const charcoal = new T.MeshBasicMaterial({ map: stain, transparent: true, depthWrite: false });
   mesh(pit, new T.PlaneGeometry(2.6, 2.6), charcoal, 0, 0.009, 0).rotation.x = -Math.PI / 2;
   const sparks = new T.InstancedMesh(new T.SphereGeometry(1, 5, 3), basic(0xff923d), 34);
-  sparks.frustumCulled = false;
+  sparks.boundingSphere = new T.Sphere(new T.Vector3(1.5, 1, 0), 2.7);
   pit.add(sparks);
   const o = new T.Object3D(),
     color = new T.Color();
@@ -127,27 +133,30 @@ function firepit(pit) {
 
 export function encampment(scene, geo) {
   const root = group(scene, 0, 1.25, 0);
-  fieldStand(root, geo, 38, 135);
+  const pendant = fieldStand(root, geo, 38, 135);
   const mat = surface(3, 0x68503a),
     metal = surface(2, 0x453e36),
     wire = 0x242624;
   const pit = group(root, 34, 0, 140);
   geo.add({ x: 34, z: 140, w: 1.28, d: 1.28, bottom: 1.25, top: 2.26 });
-  const sparks = firepit(pit);
-  const stones = surface(1, 0x756c58);
+  const embers = group(pit);
+  const sparks = firepit(embers),
+    burn = flames(embers);
+  const stones = stoneSurface(),
+    pebble = new T.DodecahedronGeometry(0.204, 1);
   for (let i = 0; i < 14; i++) {
     const a = (i * Math.PI) / 7;
     mesh(
       pit,
-      new T.DodecahedronGeometry(0.204, 0),
+      pebble,
       stones,
       Math.cos(a) * 0.67,
       0.063,
       Math.sin(a) * 0.67,
-      1,
-      0.85,
-      1,
-    ).rotation.y = a;
+      1 + 0.14 * Math.cos(3 * i),
+      0.78 + 0.19 * Math.sin(5 * i),
+      0.94 + 0.11 * Math.cos(7 * i),
+    ).rotation.set(0.26 * Math.cos(i), a, 0.31 * Math.sin(i));
   }
   for (let i = 0; i < 9; i++) {
     const a = i * 2.4;
@@ -161,9 +170,33 @@ export function encampment(scene, geo) {
   }
   for (let i = 0; i < 3; i++)
     rod(pit, metal, [Math.sin(i * 2.094) * 0.64, 0, Math.cos(i * 2.094) * 0.64], [0, 1.62, 0], 0.026);
-  for (let i = 0; i < 9; i++)
-    ring(pit, metal, 0, 1.56 - i * 0.048, 0, 0.031, 0.008).rotation.y = (i * Math.PI) / 2;
-  ring(pit, wire, 0, 0.951, 0, 0.24, 0.016);
+  const link = new T.TorusGeometry(0.031, 0.008, 6, 14);
+  for (let i = 0; i < 9; i++) mesh(pit, link, metal, 0, 1.56 - i * 0.048, 0).rotation.y = (i * Math.PI) / 2;
+  curve(
+    pit,
+    metal,
+    [
+      [-0.244, 0.93, 0],
+      [-0.173, 1.093, 0],
+      [0, 1.155, 0],
+      [0.173, 1.093, 0],
+      [0.244, 0.93, 0],
+    ],
+    0.012,
+  );
+  curve(
+    pit,
+    wire,
+    [
+      [-0.054, 0.984, 0],
+      [-0.04, 1.035, 0],
+      [0.04, 1.035, 0],
+      [0.054, 0.984, 0],
+    ],
+    0.012,
+  );
+  for (const s of [-1, 1]) cyl(pit, wire, s * 0.247, 0.919, 0, 0.029, 0.04).rotation.z = Math.PI / 2;
+  ring(pit, wire, 0, 0.951, 0, 0.24, 0.016).rotation.x = Math.PI / 2;
   cyl(pit, metal, 0, 0.81, 0, 0.25, 0.29);
   cyl(pit, wire, 0, 0.96, 0, 0.252, 0.05);
   for (const [x, z] of [
@@ -176,7 +209,8 @@ export function encampment(scene, geo) {
   }
   const light = basic(0xffd386);
   light.color.multiplyScalar(2.5);
-  const bulbs = [];
+  const bulbs = [],
+    glass = new T.SphereGeometry(0.071, 8, 7);
   for (const [x, z, u, v] of [
     [30, 137, 44, 141],
     [30, 137, 31, 152],
@@ -191,19 +225,17 @@ export function encampment(scene, geo) {
       if (i % 2) continue;
       const [a, y, b] = loc(i);
       cyl(root, wire, a, y - 0.061, b, 0.043, 0.13);
-      mesh(root, new T.SphereGeometry(0.071, 8, 7), light, a, y - 0.17, b, 0.89, 1.21, 0.89);
+      mesh(root, glass, light, a, y - 0.17, b, 0.89, 1.21, 0.89);
       bulbs.push(halo(root, a, y - 0.16, b, 1.28, 0xffba68, 0.52));
     }
   }
   batch(root);
   const gold = halo(pit, 0, 0.4, 0, 2.42, 0xff6323, 0.8);
   const fire = new T.PointLight(0xff7f32, 9, 10, 1.5);
-  fire.position.set(34, 2.07, 140);
-  scene.add(fire);
-  const glowing = Array.from({ length: 22 }, (_, i) =>
-    halo(pit, 0, 0, 0, 1, i % 3 ? 0xff7720 : 0xffc456, 0.9),
-  );
-  const vapor = Array.from({ length: 12 }, () => halo(pit, 0, 0, 0, 1, 0xb8b4a7, 0.2));
+  fire.position.set(34, 1.75, 140);
+  // Both lights stay in the scene to avoid GPU program changes at the cull radius.
+  scene.add(fire, pendant);
+  const vapor = Array.from({ length: 8 }, () => halo(embers, 0, 0, 0, 1, 0xb8b4a7, 0.2));
   const cloth = surface(1, 0xc07a44);
   const flag = banner(root, 44, 3.59, 141, cloth, 1.75, 0.91);
   const cargo = group(root, 39.78, 1.6, 135);
@@ -232,27 +264,21 @@ export function encampment(scene, geo) {
   }
   return (p, t) => {
     for (const update of sentries) update(p, t);
-    root.visible = distanceTo(p, clearing) < 195;
+    const distance = distanceTo(p, clearing);
+    root.visible = distance < 195;
+    embers.visible = distance <= 78;
     const sky = breeze.darkness.value;
-    fire.intensity = 8 + sky * 6 + Math.cos(t * 21) * 1.8 + Math.sin(t * 13);
+    const heat = 1 - 0.43 * breeze.squall.value;
+    fire.intensity = heat * (8 + sky * 6 + Math.cos(t * 21) * 1.8 + Math.sin(t * 13));
     if (!root.visible) return;
     cargo.visible = !!p.community.corridor;
     cloth.color.setHex({ works: 0x448dc1, people: 0x56b890 }[p.community.ally] || 0xc07a44);
     flag(t);
-    if (distanceTo(p, clearing) > 78) return;
+    if (!embers.visible) return;
+    burn(t, heat);
     sparks(t);
     for (const b of bulbs) b.material.opacity = 0.37 + sky * 0.42;
-    gold.material.opacity = 0.72 + 0.13 * Math.sin(18 * t);
-    glowing.forEach((o, i) => {
-      const u = (i * 0.426 + t * (1.38 + 0.43 * Math.sin(7 * i))) % 1;
-      o.position.set(
-        0.275 * Math.sin(71 * i) * (1 - u) + u * u * 0.16 * breeze.gust.value,
-        0.21 + 0.52 * u,
-        0.25 * Math.sin(39 * i) * (1 - u),
-      );
-      o.scale.set(0.39 * (1 - u) + 0.08, 0.79 * (1 - u) + 0.05, 1);
-      o.material.opacity = Math.min(1, (1 - u) * 1.6);
-    });
+    gold.material.opacity = heat * (0.61 + 0.13 * Math.sin(18 * t));
     vapor.forEach((o, i) => {
       const u = (i * 0.583 + t * 0.236) % 1;
       o.position.set(

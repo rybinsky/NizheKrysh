@@ -1,7 +1,9 @@
+import { groundCover, woodlandMaterials } from './botany.js';
+import { forest, grassTuft, shrubModel } from './woodland.js';
 import * as T from 'three';
 import { group, box, mesh, cyl, rod, canvas, basic, batch, v } from './model.js';
 import { photo, surface } from './textures.js';
-import { breeze, foliageMotion } from './weather.js';
+import { breeze } from './weather.js';
 
 const hill = 1.25;
 const sides = [-1, 1];
@@ -151,19 +153,31 @@ export function gravel(map, tilesX, tilesZ) {
   grit.wrapS = grit.wrapT = T.MirroredRepeatWrapping;
   grit.repeat.set(tilesX, tilesZ);
   grit.needsUpdate = true;
-  const maps = ['leaves_diff', 'leaves_nor_gl', 'leaves_rough'].map((id) => {
+  const maps = [
+    'leaves_diff',
+    'leaves_nor_gl',
+    'leaves_rough',
+    'rocky_terrain_02_diff',
+    'rocky_terrain_02_nor_gl',
+  ].map((id) => {
     const q = photo(id);
     q.wrapS = q.wrapT = T.RepeatWrapping;
-    if (id !== 'leaves_diff') q.colorSpace = T.NoColorSpace;
+    if (!id.endsWith('_diff')) q.colorSpace = T.NoColorSpace;
     return { value: q };
   });
   const m = new T.MeshStandardMaterial({ map, bumpMap: grit, bumpScale: 0.038, roughness: 0.93 });
   m.userData.roadSurface = true;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.rainLevel = breeze.squall;
-    [sh.uniforms.forestColor, sh.uniforms.forestNormal, sh.uniforms.forestRough] = maps;
+    [
+      sh.uniforms.forestColor,
+      sh.uniforms.forestNormal,
+      sh.uniforms.forestRough,
+      sh.uniforms.mossMap,
+      sh.uniforms.mossNormal,
+    ] = maps;
     sh.fragmentShader =
-      'uniform sampler2D forestColor,forestNormal,forestRough; uniform float rainLevel;\n' +
+      'uniform sampler2D forestColor,forestNormal,forestRough,mossMap,mossNormal; uniform float rainLevel;\n' +
       sh.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -175,6 +189,9 @@ export function gravel(map, tilesX, tilesZ) {
      float organic=smoothstep(.008,.05,tint)*(1.-smoothstep(30.,78.,length(vViewPosition)));
      vec2 forestUV=vBumpMapUv*.8+vec2(dirt.g,dirt.r)*.016;
      vec3 leaf=texture2D(forestColor,forestUV).rgb;
+     vec2 mossUV=vBumpMapUv*.41+dust.rg*.017;
+     float moss=.66*smoothstep(.29,.63,dirt.r*.52+.21*dust.g+sin(mossUV.x*2.15+mossUV.y)*.16+.08);
+     leaf=mix(leaf,texture2D(mossMap,mossUV).rgb*vec3(1.72,1.94,1.8),moss);
      float variation=texture2D(forestRough,forestUV).g;
      float wet=rainLevel*(1.-smoothstep(.24,.57,dirt.g*.61+dust.r*.26));
      diffuseColor.rgb*=mix(.57,1.35,dirt.r)*mix(.65,1.33,dust.r)*(1.-.39*wet);
@@ -192,93 +209,13 @@ export function gravel(map, tilesX, tilesZ) {
           '#include <normal_fragment_maps>',
           `
      #include <normal_fragment_maps>
-     vec2 tilt=(texture2D(forestNormal,forestUV).xy*2.-1.)*.73*organic;
+     vec2 tilt=mix(texture2D(forestNormal,forestUV).xy,texture2D(mossNormal,mossUV).xy,moss);
+     tilt=(tilt*2.-1.)*.83*organic;
      normal=normalize(normal+mat3(viewMatrix)*vec3(tilt.x,0.,-tilt.y));
    `,
         );
   };
   return m;
-}
-
-// Curved, root-anchored ribbons. Each tuft shares a gust yet bends outwards
-// from separate crowns. Keep the same 90 random draws as the original tuft
-// so the road's seeded tree trunks remain in the same places on old saves.
-export function grassTuft(random, bloom = false) {
-  const xyz = [],
-    uv = [],
-    colors = [],
-    indices = [];
-  function point(x, y, z, u, v, r, g, b) {
-    xyz.push(x, y, z);
-    uv.push(u, v);
-    colors.push(r, g, b);
-  }
-  for (let i = 0; i < 18; i++) {
-    const cx = (random() - 0.5) * 1.6,
-      cz = (random() - 0.5) * 1.6;
-    const growth = 0.14 + random() * 0.31,
-      hue = random(),
-      az = random() * Math.PI * 2;
-    for (let k = 0; k < 2; k++) {
-      const a = az + k * 2.25,
-        dx = Math.cos(a),
-        dz = Math.sin(a);
-      const stem = i % 8 === 1 && !k,
-        h = growth * (stem ? 1.52 : k ? 0.78 : 1);
-      const w = stem ? 0.006 : 0.011 + hue * 0.005;
-      const reach = h * (stem ? 0.24 : 0.53 + hue * 0.37);
-      const start = xyz.length / 3;
-      for (const side of [-1, 1])
-        point(cx + side * w * dz, 0, cz - side * w * dx, side * 0.5 + 0.5, 0, 0.042, 0.048, 0.012);
-      for (const side of [-1, 1])
-        point(
-          cx + dx * reach * 0.26 + side * w * 0.68 * dz,
-          h * 0.64,
-          cz + dz * reach * 0.26 - side * w * 0.68 * dx,
-          side * 0.5 + 0.5,
-          h * 0.64,
-          0.19 + 0.14 * hue,
-          0.238 + 0.069 * hue,
-          0.052,
-        );
-      const x = cx + dx * reach,
-        z = cz + dz * reach;
-      point(x, h, z, 0.5, h, 0.51 + 0.28 * hue, 0.56 + 0.11 * hue, 0.175);
-      indices.push(
-        start,
-        start + 1,
-        start + 2,
-        start + 2,
-        start + 1,
-        start + 3,
-        start + 2,
-        start + 3,
-        start + 4,
-      );
-      if (!stem) continue;
-      const n = start + 5,
-        head = bloom ? [1, 0.47, 0.054] : [0.75, 0.54, 0.205];
-      const r = bloom ? 0.034 : 0.012;
-      for (let l = 0; l < 2; l++) {
-        const u = l ? 0 : r,
-          v = l ? r : 0;
-        point(x - u, h + 0.024, z - v, 0.4, h, ...head);
-        point(x + u, h + 0.024, z + v, 0.6, h, ...head);
-        point(x + dx * 0.039, h + (bloom ? 0.045 : 0.093), z + dz * 0.039, 0.5, h + 0.03, ...head);
-        indices.push(n + l * 3, n + l * 3 + 1, n + l * 3 + 2, n + l * 3 + 1, n + l * 3, start + 4);
-      }
-    }
-  }
-  const g = new T.BufferGeometry();
-  for (const [k, a, n] of [
-    ['position', xyz, 3],
-    ['uv', uv, 2],
-    ['color', colors, 3],
-  ])
-    g.setAttribute(k, new T.Float32BufferAttribute(a, n));
-  g.setIndex(indices);
-  g.computeVertexNormals();
-  return g;
 }
 
 export function upland(scene) {
@@ -547,22 +484,11 @@ export function upland(scene) {
       put(white, x, z, 0.273, 0.271, 0.271, 0.354);
     }
   }
-  const foliage = (tint) =>
-    foliageMotion(
-      new T.MeshStandardMaterial({
-        map: photo('birch'),
-        color: tint,
-        side: T.DoubleSide,
-        alphaTest: 0.42,
-        roughness: 0.96,
-      }),
-    );
-  const leaf = [foliage(0xc8ad67), foliage(0x849460), foliage(0xe1c592)];
-  const branches = new T.PlaneGeometry(1, 1, 4, 7);
+  const grove = [];
   const blades = grassTuft(random);
-  const dry = foliageMotion(
-    new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 0.95 }),
-  );
+  const { mat: dry } = groundCover();
+  const thicket = shrubModel(),
+    { bush } = woodlandMaterials();
   const clearLand = (x, z, r) =>
     !harbor(x, z) &&
     !shoulder(x, z) &&
@@ -573,22 +499,10 @@ export function upland(scene) {
     if (!clearLand(x, z, 0.93)) return;
     const r = h * 0.013;
     trees.push(v(x, hill + h * 0.7, z));
-    cyl(yard, wood, x, hill + h * 0.245, z, r, h * 0.49);
     solid(x, z, 2 * r, 2 * r, h * 0.49);
-    for (let k = 0; k < 3; k++) {
-      const a = random() * 6.28;
-      rod(
-        yard,
-        wood,
-        [x, hill + h * (0.22 + k * 0.061), z],
-        [x + 0.12 * h * Math.cos(a), hill + 0.52 * h, z + 0.12 * h * Math.sin(a)],
-        r * 0.37,
-      );
-    }
-    const m = leaf[Math.floor(random() * 3)],
-      a = random() * 3;
-    for (let k = 0; k < 3; k++)
-      mesh(yard, branches, m, x, hill + h * 0.5, z, h * 0.68, h, h * 0.34).rotation.y = a + (k * Math.PI) / 3;
+    // Preserve the seeded road layout across saved games.
+    const a = random() + random() + random();
+    grove.push([x, z, h, random() * Math.PI * 2, (a + random()) % 1]);
   }
   for (const [x, z] of [
     [-9, 75],
@@ -642,11 +556,9 @@ export function upland(scene) {
         ).castShadow = false;
       }
       if (i % 11 === 1 && (z > 108 || z < 81) && Math.abs(x) > 10) {
-        for (let k = 0; k < 2; k++) {
-          const shrub = mesh(detail, branches, leaf[1], x, hill + 0.51, z, 1.84, 1.292, 0.827);
-          shrub.rotation.set(0, (k * Math.PI) / 2, 0.54 - k * 1.08);
-          shrub.castShadow = false;
-        }
+        const shrub = mesh(detail, thicket, bush.mat, x, hill - 0.01, z, 1.18, size, 1.22);
+        shrub.rotation.y = x;
+        shrub.castShadow = false;
       }
     }
     batch(detail);
@@ -654,11 +566,13 @@ export function upland(scene) {
   }
   mesh(yard, plane, groundMaterial(random, solids), 0, 0, 0).castShadow = false;
   batch(yard);
+  const treesAt = forest(root, grove);
   return {
     blocks,
     solids,
     trees,
     tick(t, dt, p) {
+      treesAt(p);
       for (const { cx, detail } of details) {
         detail.visible = (p.x - cx) ** 2 + (p.z - 94) ** 2 < 63 * 63;
       }

@@ -166,6 +166,12 @@ export function wildlife(scene, p, geo, { tell, save }) {
         if (far) d.change += 6;
       }
     }
+    // A stationary, quiet observer can see the stag notice them before
+    // reaching flight distance. Never turn the head more than anatomy allows.
+    const listening = !fleeing && gap < warning * 1.9 && !d.walk;
+    d.listen = (d.listen || 0) + (Number(listening) - (d.listen || 0)) * (1 - Math.exp(-dt * 5.2));
+    const look = listening ? clamp(delta(course(a, p) - d.yaw), -1.28, 1.28) : 0;
+    d.gaze = (d.gaze || 0) + (look - (d.gaze || 0)) * (1 - Math.exp(-dt * 4.7));
     const moving = fleeing || d.walk;
     const feed = !moving && gap > 1.7 * warning && d.change > 1.4;
     d.graze += (Number(feed) - d.graze) * (1 - Math.exp(-dt * (feed ? 1.2 : fleeing ? 13 : 3.6)));

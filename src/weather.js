@@ -2,10 +2,12 @@ import * as T from 'three';
 import { roll, group } from './model.js';
 import { height } from './hydrodynamics.js';
 export const breeze = {
+  sun: new T.Vector3(),
   darkness: { value: 0 },
   time: { value: 0 },
   gust: { value: 0 },
   squall: { value: 0 },
+  trample: { value: new T.Vector4(0, -100, 0, 0.65) },
   rain: false,
 };
 export function climate(t, dt) {
@@ -13,50 +15,6 @@ export function climate(t, dt) {
   w.time.value = t;
   w.squall.value += ((w.rain ? 1 : 0) - w.squall.value) * (1 - Math.exp(-dt * 0.46));
   w.gust.value = 0.81 + 0.35 * Math.sin(t * 1.17) + 0.21 * Math.sin(0.62 * t + 1.33) + 1.9 * w.squall.value;
-}
-export function foliageMotion(material, flex = 1) {
-  material.customProgramCacheKey = () => 'wind:' + flex + ':' + material.vertexColors;
-  material.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { clockWind: breeze.time, gust: breeze.gust });
-    sh.vertexShader =
-      'uniform float clockWind,gust;\n' +
-      sh.vertexShader.replace(
-        '#include <begin_vertex>',
-        `
- #include <begin_vertex>
- float seed=0.;
- #ifdef USE_INSTANCING
- seed=dot(instanceMatrix[3].xz,vec2(.22,.079));
- #endif
- float phase=clockWind*1.93+seed;
- float flex=gust*${flex.toFixed(3)};
- float bend=uv.y*uv.y*(.022+.019*sin(phase)+.011*sin(phase*1.63+uv.y*2.));
- float leaf=sin(uv.x*36.+uv.y*14.+phase*4.)*sin(uv.x*8.+phase*2.3)*.0048;
- transformed.x+=(bend+leaf*uv.y)*flex;
- transformed.y+=leaf*flex*uv.y*.38;
- transformed.z+=bend*flex*.44;
- `,
-      );
-    // Thin meadow leaves transmit light. Bias both sides toward the sky
-    // to stop backlit clusters turning black at low sun angles.
-    if (material.vertexColors) {
-      sh.fragmentShader = sh.fragmentShader.replace(
-        '#include <normal_fragment_begin>',
-        `
-        #include <normal_fragment_begin>
-        normal=normalize(normal*.35+mat3(viewMatrix)*vec3(0.,.78,0.));
-      `,
-      );
-      return;
-    }
-    sh.fragmentShader = sh.fragmentShader.replace(
-      '#include <map_fragment>',
-      `
- #include <map_fragment>
- diffuseColor.rgb*=1.-smoothstep(.35,1.,diffuseColor.g)*.74;`,
-    );
-  };
-  return material;
 }
 function birds(scene) {
   // All feather and body parts share a mesh. Articulate the detached
@@ -141,7 +99,7 @@ function birds(scene) {
     flock.instanceMatrix.needsUpdate = true;
   };
 }
-export function environment(scene, trees, plots = []) {
+export function environment(scene, trees, plots = [], geo) {
   const roofs = plots.map(({ x, z, w, d, base, floors }) => ({
     x,
     z,
@@ -151,6 +109,8 @@ export function environment(scene, trees, plots = []) {
   }));
   let houseRoofs = [];
   function sheltered(x, y, z) {
+    if (geo && Math.abs(x - 38) < 3.74 && Math.abs(z - 135) < 2 && y < 4.87 - 0.36 * Math.abs(x - 38))
+      return true;
     for (const r of houseRoofs)
       if (y < r.y + 0.4 && Math.abs(x - r.x) < 2.12 && Math.abs(z - r.z) < 2.12) return true;
     for (const r of roofs) if (y < r.top && Math.abs(x - r.x) < r.rx && Math.abs(z - r.z) < r.rz) return true;
@@ -170,7 +130,13 @@ export function environment(scene, trees, plots = []) {
   leaves.frustumCulled = false;
   scene.add(leaves);
   const temp = new T.Object3D();
-  const seeds = trees.filter((o) => Math.abs(o.x) < 98 && Math.abs(o.z) < 99);
+  let seeds = trees,
+    lastX = Infinity,
+    lastZ = Infinity;
+  const contact = (x, z, t) => {
+    const ground = geo?.floor(x, z, 1.8, 0);
+    return ground > 0.24 ? ground : height(x, z, t);
+  };
   const toss = () => {
     const o = seeds[Math.floor(roll() * seeds.length)] || { x: 0, y: 4, z: 0 };
     return {
@@ -233,16 +199,32 @@ export function environment(scene, trees, plots = []) {
       (r) => r.type === 'roof' && Math.abs(r.x - b.x) < 32 && Math.abs(r.z - b.z) < 32,
     );
     fly(t, dt, b);
+    // Reuse a fixed particle pool around nearby trees, including the
+    // mainland. On a long jump the old leaves are outside the camera.
+    const travel = (lastX - b.x) ** 2 + (lastZ - b.z) ** 2;
+    if (travel > 64) {
+      lastX = b.x;
+      lastZ = b.z;
+      seeds = trees.filter((o) => (o.x - b.x) ** 2 + (o.z - b.z) ** 2 < 45 ** 2);
+      leaves.count = Math.min(litter.length, seeds.length * 12);
+      for (let i = 0; i < leaves.count; i++) {
+        const a = litter[i];
+        if (travel < 65 ** 2 && (a.x - b.x) ** 2 + (a.z - b.z) ** 2 < 58 ** 2) continue;
+        const next = (litter[i] = toss());
+        next.y *= roll();
+        next.x += roll() * 3;
+      }
+    }
     const gust = breeze.gust.value,
       wet = breeze.squall.value;
-    for (let i = 0; i < litter.length; i++) {
+    for (let i = 0; i < leaves.count; i++) {
       let a = litter[i];
-      const h = a.y > 0.22 && !a.rest ? 0 : height(a.x, a.z, t),
+      const h = a.y > 1.82 && !a.rest ? 0 : contact(a.x, a.z, t),
         phase = t * 3 + a.phase;
       if (a.y > h && a.rest === 0) {
         a.x += dt * (gust * 1.13 + 0.74 * Math.sin(phase));
         a.z += dt * (gust * 0.55 + Math.sin(phase * 1.57));
-        a.y -= (0.8 + 0.41 * Math.sin(phase * 0.75)) * dt;
+        a.y = Math.max(h, a.y - (0.8 + 0.41 * Math.sin(phase * 0.75)) * dt);
         temp.rotation.set(phase * 0.92, a.phase, Math.sin(phase));
       } else {
         a.rest += dt;
@@ -275,7 +257,7 @@ export function environment(scene, trees, plots = []) {
       const z = (drop[i + 2] = ((((drop[i + 2] - b.z + dt * gust + 84) % 56) + 56) % 56) - 28 + b.z);
       const speed = 13 + (i % 8);
       const y = drop[i + 1] - dt * speed;
-      const impact = y < 0.18 ? height(x, z, t) : 0;
+      const impact = y < 1.81 ? contact(x, z, t) : 0;
       // Recycle the streak at its wave crossing and leave one ring there.
       if (y < impact) {
         if (Math.abs(x - b.x) < 17 && Math.abs(z - b.z) < 17 && !sheltered(x, impact, z)) {
@@ -283,6 +265,7 @@ export function environment(scene, trees, plots = []) {
           const overshoot = (impact - y) / speed;
           a.x = x - overshoot * gust * 2.7;
           a.z = z - overshoot * gust;
+          a.ground = impact > 0.24 ? impact : null;
           a.age = overshoot * 2.8;
         }
         drop[i + 1] = y + 23;
@@ -303,9 +286,9 @@ export function environment(scene, trees, plots = []) {
     rings.forEach((a) => {
       if (a.age >= 1) return;
       a.age += dt * 2.8;
-      temp.position.set(a.x, height(a.x, a.z, t) + 0.019, a.z);
+      temp.position.set(a.x, (a.ground ?? height(a.x, a.z, t)) + 0.019, a.z);
       temp.rotation.set(-Math.PI * 0.5, 0, 0);
-      temp.scale.setScalar(0.14 * a.age);
+      temp.scale.setScalar((a.ground ? 0.049 : 0.14) * a.age);
       temp.updateMatrix();
       circles.setMatrixAt(circles.count++, temp.matrix);
     });

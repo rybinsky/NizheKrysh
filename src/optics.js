@@ -1,3 +1,4 @@
+import { breeze } from './weather.js';
 import * as T from 'three';
 // Resolve linear scene radiance only once. Depth reconstruction lets contact
 // occlusion reject distant silhouettes and differentiate sky from geometry.
@@ -13,7 +14,9 @@ export function optics(renderer, samples = 4) {
   const screen = new T.Scene(),
     eye = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2);
   const size = new T.Vector2();
+  const light = new T.Vector3();
   const uniforms = {
+    shafts: { value: light },
     frame: { value: rt.texture },
     depthImage: { value: depthTexture },
     pixel: { value: new T.Vector2() },
@@ -27,7 +30,7 @@ export function optics(renderer, samples = 4) {
     uniforms,
     vertexShader: `varying vec2 coord;
  void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}`,
-    fragmentShader: `uniform sampler2D frame,depthImage;uniform vec2 pixel,clip;uniform float submerged,focal;
+    fragmentShader: `uniform vec3 shafts;uniform sampler2D frame,depthImage;uniform vec2 pixel,clip;uniform float submerged,focal;
  varying vec2 coord;
  float zAt(vec2 uv){return clip.x*clip.y/(clip.y-texture2D(depthImage,uv).x*(clip.y-clip.x));}
  float luma(vec3 c){return dot(c,vec3(.213,.715,.072));}
@@ -48,6 +51,20 @@ export function optics(renderer, samples = 4) {
   }
   return 1.-sum*.059;
  }
+ // A short, jittered radial integration of visible sky. Geometry blocks
+ // the beam. Limit the samples to a cone around the projected sun.
+ float scattering(float z){
+   vec2 ray=shafts.xy-coord;
+   float cone=length(ray/(pixel*focal));
+   if(shafts.z<=0.||cone>.72||z>430.||z<2.)return 0.;
+   float jitter=rand(gl_FragCoord.yx);
+   float sky=0.;
+   for(int i=0;i<12;i++){
+     vec2 tap=coord+ray*((float(i)+jitter)*.078);
+     sky+=step(600.,zAt(tap));
+   }
+   return sky*shafts.z*(1.-smoothstep(.04,.72,cone))*smoothstep(2.,13.,z)*.0063;
+ }
  void main(){
   vec3 c=texture2D(frame,coord).rgb;
   vec3 blur=textureLod(frame,coord,1.35).rgb;
@@ -55,6 +72,7 @@ export function optics(renderer, samples = 4) {
   vec3 farLight=textureLod(frame,coord,5.6).rgb;
   float z=zAt(coord);
   c*=contact(z);
+  c+=vec3(1.,.68,.34)*scattering(z);
   c+=vec3(.008,.011,.013)*(1.-smoothstep(.01,.14,luma(c)));
   // Cooler indirect light in shadows balances warm direct sunlight.
   c*=mix(vec3(.89,.976,1.115),vec3(1.),smoothstep(.025,.39,luma(c)));
@@ -83,6 +101,15 @@ export function optics(renderer, samples = 4) {
     uniforms.submerged.value = wet ? 1 : 0;
     renderer.setRenderTarget(rt);
     renderer.render(scene, camera);
+    light.copy(breeze.sun).transformDirection(camera.matrixWorldInverse);
+    if (!wet && light.z < -0.16 && breeze.sun.y > 0.17) {
+      light.applyMatrix4(camera.projectionMatrix).multiplyScalar(0.5).addScalar(0.5);
+      const edge = Math.max(Math.abs(light.x - 0.5), Math.abs(light.y - 0.5));
+      light.z =
+        T.MathUtils.smoothstep(breeze.sun.y, 0.17, 0.245) *
+        (1 - breeze.squall.value) *
+        (1 - T.MathUtils.smoothstep(edge, 0.42, 0.5));
+    } else light.z = 0;
     renderer.setRenderTarget(null);
     renderer.render(screen, eye);
   };

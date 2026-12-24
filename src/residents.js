@@ -3,6 +3,7 @@ import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { photo } from './textures.js';
+import { breeze } from './weather.js';
 import { motions } from './movement.js';
 const vec = (...a) => new T.Vector3(...a),
   at = (b) => b.getWorldPosition(vec());
@@ -261,27 +262,34 @@ function garments(root, woman, material) {
       12,
       0.0008,
     );
-    // The five fingers rest slightly curled against the palm.
-    for (let j = 0; j < 5; j++) {
-      const thumb = j === 4,
-        reach = thumb ? 0.105 : [0.149, 0.164, 0.174, 0.161][j],
-        u = thumb ? 0.041 : (j - 1.5) * 0.022;
+    // Fit individual glove fingers to the actual knuckles of each rig.
+    // A blended ring over each crease keeps the leather continuous in a fist.
+    for (const digit of ['Thumb', 'Index', 'Mid', 'Ring', 'Pinky']) {
+      const [a, b, c] = [1, 2, 3].map((k) => s + digit + k);
+      const thumb = digit === 'Thumb';
+      const radius = (thumb ? 0.015 : digit === 'Pinky' ? 0.0104 : 0.0117) * (woman ? 0.95 : 1);
       const rows = [];
-      for (const [k, r] of [
-        [1, 0.003],
-        [0.946, 0.011],
-        [0.813, 0.012],
-        [0.746, 0.011],
-        [0.713, 0.012],
-        [0.584, 0.014],
-        [0.418, 0.012],
-      ]) {
-        const tip = wrist.clone().addScaledVector(axis, -reach * k);
-        tip.x -= side * (thumb ? 0.036 : 0.007 + 0.035 * Math.max(0, k - 0.65));
-        tip.z += u;
-        rows.push([tip, r, r, hand, glove, hand, 0, axis]);
+      function segment(start, end, next, t, scale, blend, tint = glove) {
+        const origin = bones[start],
+          target = bones[end];
+        const center = origin.clone().lerp(target, t);
+        const normal = origin.clone().sub(target).normalize();
+        const r = radius * scale;
+        rows.push([center, r, r, start, tint, next, blend, normal]);
       }
-      loft(rows, 7, 0.00021);
+      segment(b, c, c, 1.88, 0.06, 1);
+      segment(b, c, c, 1.78, 0.63, 1);
+      segment(b, c, c, 1.56, 0.84, 1);
+      segment(b, c, c, 1.25, 0.87, 1);
+      segment(b, c, c, 1, 0.88, 0.5);
+      segment(b, c, c, 0.73, 0.92, 0, 0x211e1c);
+      segment(b, c, c, 0.32, 0.91, 0);
+      segment(a, b, b, 1, 1.02, 0.5);
+      segment(a, b, b, 0.79, 1.01, 0, 0x211e1c);
+      segment(a, b, b, 0.36, 1, 0);
+      segment(a, b, hand, 0, 1.13, 0.52);
+      segment(a, b, hand, -0.28, 1.07, 1);
+      loft(rows, 8, 0.00018);
     }
     limb('Thigh', 'Shin', [
       [-0.046, 0.052, 0.06, jeans],
@@ -366,6 +374,56 @@ function cotton() {
   });
   cloth.color.setScalar(3.45);
   return cloth;
+}
+// A personal moisture reservoir keeps fabric wet after leaving water.
+// Body-space shading travels with the cloth through the skinning transform.
+export function fabric(jacket) {
+  const material = (jacket.material = jacket.material.clone());
+  const water = { value: 0 };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.fabricWater = water;
+    shader.vertexShader =
+      'varying vec3 garmentPoint;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n garmentPoint=position;',
+      );
+    shader.fragmentShader =
+      'varying vec3 garmentPoint; uniform float fabricWater;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `
+          #include <map_fragment>
+          // Broken tide marks low on each boot, worn knees and cuff grime.
+          float h = garmentPoint.y;
+          float grain = dot(sampledDiffuseColor.rgb,vec3(.36,.46,.18));
+          float boot = 1.-smoothstep(.145,.234,h);
+          float leather = max(boot,smoothstep(.45,.54,abs(garmentPoint.x)));
+          float mud = 1.-smoothstep(.032,.21,h + clamp(grain-.25,-.2,.21)*.46);
+          float knee = (1.-smoothstep(.04,.136,abs(h-.53))) * smoothstep(.012,.086,garmentPoint.z);
+          float absorbed = fabricWater*(1.-.22*smoothstep(.08,.54,grain));
+          diffuseColor.rgb *= (1.+.21*knee-.34*absorbed);
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.078,.052,.032)*(.4+grain),.59*mud);`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          roughnessFactor = clamp(roughnessFactor-.23*leather-.31*absorbed+.12*(grain-.3),.29,.95);`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `float nap = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+          outgoingLight *= 1.+.26*nap*nap*(1.-absorbed)*(1.-leather);
+          #include <opaque_fragment>`,
+        );
+  };
+  return (dt, immersed = false) => {
+    const target = immersed ? 1 : breeze.squall.value * 0.83;
+    const rate = immersed ? 5 : target > water.value ? 0.27 : 0.043;
+    water.value += (target - water.value) * (1 - Math.exp(-rate * dt));
+    return water.value;
+  };
 }
 // Build one closed pose per rig in bind space, shared by all its instances.
 // The lash mesh is parented to the skull, the face is skinned in world units.

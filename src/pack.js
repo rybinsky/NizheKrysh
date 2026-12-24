@@ -1,16 +1,42 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { group, box, cyl, mesh, batch, canvas, weather, rod, ring } from './model.js';
+import { group, box, cyl, mesh, canvas, weather, rod, ring } from './model.js';
 import { wire, surface, photo } from './textures.js';
+
+// Many rounded panels and curved seams, one draw per material. All transforms
+// are relative to the attachment, so the result still follows its bone.
+function stitch(root) {
+  const panels = new Map();
+  for (const child of root.children) {
+    if (!child.isMesh) continue;
+    if (!panels.has(child.material)) panels.set(child.material, []);
+    panels.get(child.material).push(child);
+  }
+  for (const [material, parts] of panels) {
+    if (parts.length === 1) continue;
+    const pieces = parts.map((part) => {
+      part.updateMatrix();
+      const shape = part.geometry;
+      return (shape.index ? shape.toNonIndexed() : shape.clone()).applyMatrix4(part.matrix);
+    });
+    const combined = mergeGeometries(pieces);
+    if (!combined) continue;
+    root.remove(...parts);
+    mesh(root, combined, material, 0, 0, 0);
+  }
+}
 
 // Canvas rescue pack. Mesh is authored in metres in the bind pose.
 export function pack(root, chest) {
   const g = group(root, 0, 1.247, 0.212);
   g.name = 'Спасательный рюкзак';
   const map = photo('field', 3);
+  const panels = [];
   const cloth = (color) => {
     const m = new T.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.024, color, roughness: 0.74 });
     m.color.multiplyScalar(2.55);
+    panels.push([m, m.color.clone()]);
     return m;
   };
   const canvasMat = cloth(0x81735d),
@@ -78,8 +104,68 @@ export function pack(root, chest) {
     ],
     0.013,
   );
-  ring(g, steel, 0.083, -0.158, 0.152, 0.022, 0.004).scale.y = 1.48;
-  batch(g);
+  // A raised welt follows the flap. Zipper pulls hang from the ends and
+  // a shock cord loops behind the webbing on the lower pocket.
+  wire(
+    g,
+    edging,
+    [
+      [-0.167, 0.062, 0.113],
+      [-0.17, 0.161, 0.117],
+      [-0.145, 0.207, 0.123],
+      [-0.083, 0.218, 0.125],
+      [0, 0.22, 0.125],
+      [0.106, 0.218, 0.125],
+      [0.151, 0.207, 0.123],
+      [0.169, 0.171, 0.115],
+      [0.169, 0.066, 0.113],
+    ],
+    0.005,
+  );
+  wire(
+    g,
+    edging,
+    [
+      [-0.135, -0.166, 0.121],
+      [-0.132, -0.054, 0.122],
+      [-0.112, -0.009, 0.127],
+      [0, -0.006, 0.131],
+      [0.114, -0.009, 0.127],
+      [0.134, -0.054, 0.122],
+      [0.134, -0.166, 0.121],
+    ],
+    0.0046,
+  );
+  for (const x of [-0.133, 0.133]) {
+    const y = x < 0 ? -0.036 : -0.113;
+    ring(g, steel, x, y, 0.132, 0.007, 0.0028).scale.y = 1.44;
+    wire(
+      g,
+      ochre,
+      [
+        [x, y - 0.008, 0.134],
+        [x - 0.006, y - 0.046, 0.144],
+        [x + 0.003, y - 0.052, 0.144],
+        [x + 0.004, y - 0.009, 0.135],
+      ],
+      0.0025,
+    );
+    soft(edging, x, y - 0.042, 0.145, 0.015, 0.021, 0.007, 0.003);
+  }
+  for (const side of [-1, 1]) {
+    const route = [];
+    for (let k = 0; k < 4; k++) {
+      const x = (k % 2 ? side : -side) * 0.081,
+        y = -0.053 - 0.043 * k;
+      route.push([x, y + 0.02, 0.15], [x, y, 0.14], [x, y - 0.02, 0.15]);
+    }
+    wire(g, edging, route, 0.0037);
+    for (let n = 0; n < 8; n++)
+      box(g, canvasMat, side * 0.109, 0.102 + 0.01 * n, 0.143, 0.002, 0.006, 0.0016);
+  }
+  ring(g, steel, 0.083, -0.158, 0.157, 0.022, 0.004).scale.y = 1.48;
+  rod(g, ochre, [0.104, -0.177, 0.157], [0.104, -0.151, 0.157], 0.0065);
+  stitch(g);
   // Keep expedition hardware in its own batch so it can be unequipped.
   const cargo = group(g);
   cargo.name = 'Походное снаряжение';
@@ -102,7 +188,7 @@ export function pack(root, chest) {
   roll.rotation.z = Math.PI / 2;
   for (const x of [-0.132, 0.132])
     cyl(cargo, edging, x, -0.246, 0.048, 0.077, 0.033).rotation.z = Math.PI / 2;
-  batch(cargo);
+  stitch(cargo);
 
   const vest = group(root, 0, 1.295, 0.016);
   vest.name = 'Бронежилет';
@@ -129,13 +215,21 @@ export function pack(root, chest) {
   box(vest, edging, 0, 0.067, -0.193, 0.107, 0.068, 0.009);
   for (const angle of [0, Math.PI / 2])
     box(vest, ochre, 0, 0.067, -0.2, 0.014, 0.047, 0.004).rotation.z = angle;
-  batch(vest);
+  stitch(vest);
   chest.attach(vest);
   chest.attach(g);
   const dry = g.position.clone(),
     wet = new T.Vector3(0, -0.077, -0.023).applyQuaternion(g.quaternion),
     compact = new T.Vector3(0, 0.037, -0.01).applyQuaternion(g.quaternion);
-  return (p, swimming) => {
+  const rest = g.quaternion.clone(),
+    up = new T.Vector3(0, 1, 0).applyQuaternion(rest),
+    tilt = new T.Quaternion(),
+    angles = new T.Euler();
+  let bounce = 0,
+    velocity = 0,
+    sway = 0,
+    previousVy = 0;
+  return (p, swimming, dt, moisture) => {
     g.visible = !p.inCar;
     cargo.visible = !!p.gear?.pack;
     vest.visible = p.gear?.armor > 0;
@@ -143,5 +237,27 @@ export function pack(root, chest) {
     else g.scale.set(0.8, 0.81, 0.78);
     g.position.copy(dry).addScaledVector(wet, swimming);
     if (!cargo.visible) g.position.add(compact);
+    for (const [mat, base] of panels) {
+      mat.color.copy(base).multiplyScalar(1 - 0.33 * moisture);
+      mat.roughness = 0.74 - 0.34 * moisture;
+    }
+    // The straps briefly stretch on landing. Analytic critical damping
+    // bounds the response even if one render frame takes several steps.
+    const stride =
+      p.grounded && !p.roll && swimming < 0.03 && !p.inCar ? T.MathUtils.smoothstep(p.speed, 0, 5.9) : 0;
+    const phase = p.stepPhase;
+    const target = -stride * (cargo.visible ? 0.018 : 0.012) * Math.cos(2 * phase);
+    if (p.grounded && previousVy < -1.6) velocity -= Math.min(1.02, -previousVy * 0.14);
+    previousVy = p.grounded || p.swimming || p.transition ? 0 : p.vy;
+    const rate = cargo.visible ? 24 : 32;
+    const error = bounce - target;
+    const impulse = (velocity + rate * error) * dt;
+    const decay = Math.exp(-rate * dt);
+    bounce = target + (error + impulse) * decay;
+    velocity = (velocity - rate * impulse) * decay;
+    sway += (stride * 0.047 * Math.sin(phase) - sway) * (1 - Math.exp(-dt * 17));
+    g.position.addScaledVector(up, bounce);
+    angles.set(-bounce * 1.4, sway * 0.6, sway);
+    g.quaternion.copy(rest).multiply(tilt.setFromEuler(angles));
   };
 }

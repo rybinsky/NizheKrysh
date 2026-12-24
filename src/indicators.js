@@ -58,9 +58,11 @@ export function indicators(host, cam, geo, people, bots) {
                   ? 'Стрелок · Целится'
                   : 'Бандит · Замах'
                 : friendly
-                  ? a.trader
-                    ? 'Боцман · Торговец'
-                    : a.name + (a.isMale ? ' · Мирный' : ' · Мирная')
+                  ? a.mate
+                    ? a.name + (a.binding ? ' · Союзник' : ' · Вольный')
+                    : a.trader
+                      ? 'Боцман · Торговец'
+                      : a.name + (a.isMale ? ' · Мирный' : ' · Мирная')
                   : a.y < -0.2
                     ? 'Бандит'
                     : a.gun

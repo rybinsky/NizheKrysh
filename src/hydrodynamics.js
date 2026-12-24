@@ -12,12 +12,17 @@ const waveTrain = [
     q = k / Math.hypot(x, z);
   return { kx: x * q, kz: z * q, a, w: Math.sqrt(gravity * k) };
 });
+export const surge = { value: 0 };
+export function setSurge(n) {
+  surge.value = Math.max(0, Math.min(1, n));
+}
 export function height(x, z, t) {
   let h = 0;
   for (const w of waveTrain) h += w.a * Math.sin(w.kx * x + w.kz * z - w.w * t);
-  return h;
+  return h * (1 + surge.value * 1.8) + surge.value * 0.22;
 }
 export const surfaceGLSL = `
+uniform float surge;
 vec3 waveField(vec2 p,float clock){
  vec3 v=vec3(0.0);
  ${waveTrain
@@ -29,7 +34,7 @@ vec3 waveField(vec2 p,float clock){
  }`,
    )
    .join('\n')}
- return v;
+ return v*(1.0+surge*1.8)+vec3(surge*.22,0.,0.);
 }`;
 export const dynamics = () => ({
   y: 0,

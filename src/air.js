@@ -1,6 +1,6 @@
 import { atmosphere } from './sky.js';
 import { breeze } from './weather.js';
-import { surfaceGLSL } from './hydrodynamics.js';
+import { surfaceGLSL, surge } from './hydrodynamics.js';
 import { wakes } from './wake.js';
 import * as T from 'three';
 import { Water } from 'three/addons/objects/Water.js';
@@ -99,6 +99,7 @@ export function air(s, compact = false) {
   shore.needsUpdate = true;
   sea.material.uniforms.shore = { value: shore };
   sea.material.uniforms.squall = breeze.squall;
+  sea.material.uniforms.surge = surge;
 
   sea.material.uniforms.size.value = 1.48;
   sea.material.uniforms.sunsetLight = { value: 1 };

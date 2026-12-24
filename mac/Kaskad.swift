@@ -45,7 +45,7 @@ final class Kaskad: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
     )
     window.isReleasedWhenClosed = false
-    window.title = "Ниже крыш  ·  Вторая волна"
+    window.title = "Ниже крыш  ·  Сосновый лог"
     window.minSize = NSSize(width: 840, height: 580)
     window.acceptsMouseMovedEvents = true
     window.delegate = self
@@ -198,7 +198,8 @@ final class Kaskad: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard check else { return }
     let road = CommandLine.arguments.contains("--road")
-    view.evaluateJavaScript(road ? "document.querySelector('#overland').click()" : "document.querySelector('#survive').click()")
+    let start = road ? "overland" : CommandLine.arguments.contains("--camp") ? "settle" : "survive"
+    view.evaluateJavaScript("document.getElementById('\(start)').click()")
     verify(0)
   }
   func verify(_ index: Int) {
@@ -223,24 +224,34 @@ final class Kaskad: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
         move(245, 0)
         button(0, true)
         button(0, false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
-          view.evaluateJavaScript(
-            "document.getElementById('bearing').textContent + ' ' + window.minEnergy + ' ' + document.querySelectorAll('#belt button').length"
-          ) { [self] result, _ in
-            let rotation = result as? String ?? ""
-            print("CHECK mouse", rotation, capturedInCheck)
-            pause()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [self] in
-              view.evaluateJavaScript("document.getElementById('dialog').innerText.slice(0,80)") {
-                [self] msg, _ in
-                print("CHECK menu", msg ?? "")
-                let ok =
-                  capturedInCheck && rotation.hasPrefix(CommandLine.arguments.contains("--road") ? "216" : "036")
-                  && rotation.hasSuffix("92 5")
-                  && (msg as? String ?? "").contains("Пауза")
-                exit(ok ? 0 : 4)
-              }
-            }
+        verifyInput()
+      }
+    }
+  }
+
+  // Cold shader compilation can delay the next rendered frame. Observe
+  // the result of the single input pair, never resend it while polling.
+  func verifyInput() {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [self] in
+      view.evaluateJavaScript(
+        "document.getElementById('bearing').textContent + ' ' + window.minEnergy + ' ' + document.querySelectorAll('#belt button').length"
+      ) { [self] result, _ in
+        let rotation = result as? String ?? ""
+        print("CHECK mouse", rotation, capturedInCheck)
+        if rotation.contains(" 100 ") {
+          verifyInput()
+          return
+        }
+        pause()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [self] in
+          view.evaluateJavaScript("document.getElementById('dialog').innerText.slice(0,80)") {
+            [self] msg, _ in
+            print("CHECK menu", msg ?? "")
+            let ok =
+              capturedInCheck && rotation.hasPrefix(CommandLine.arguments.contains("--road") ? "216" : "036")
+              && rotation.hasSuffix("92 5")
+              && (msg as? String ?? "").contains("Пауза")
+            exit(ok ? 0 : 4)
           }
         }
       }

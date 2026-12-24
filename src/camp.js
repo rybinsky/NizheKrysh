@@ -1,11 +1,18 @@
 import { distance } from './route.js';
 import { give } from './expedition.js';
 import { count } from './dispatch.js';
+import { demolitionError, slideDoor, structureError } from './house.js';
+export { demolitionError, sheltered } from './house.js';
 export const goods = { wood: ['Доски', 4, 3], metal: ['Металл', 7, 2], cloth: ['Ткань', 5, 2] };
 export const plans = {
   bench: ['Верстак', 'Открывает сборку передатчика и ремонт топора', [4, 2, 0]],
   still: ['Очиститель', 'Бесплатно наполняет флягу раз в минуту', [2, 2, 1]],
   tent: ['Укрытие', 'Здесь можно отдохнуть и восстановить 35 здоровья', [4, 1, 3]],
+  floor: ['Фундамент', 'Настил 4 × 4 м · Для пристройки встань на настил и посмотри за край', [3, 1, 0]],
+  wall: ['Стена', 'Встань на настил и выбери край взглядом · R сменить сторону', [2, 0, 0]],
+  window: ['Стена с окном', 'Открытый проём для стрельбы из укрытия · R сменить сторону', [2, 1, 0]],
+  door: ['Стена с дверью', 'Раздвижная дверь · E открыть и закрыть · R сменить сторону', [2, 1, 0]],
+  roof: ['Крыша', 'Встань на настил с двумя стенами · R повернуть конёк', [2, 2, 0]],
 };
 export const tools = {
   coil: ['Катушка', 'Есть на блокпосту · Или собери у верстака', [0, 6, 1]],
@@ -74,7 +81,9 @@ export function need(p, k, bench) {
   if (k === 'repair' && (!p.owned.includes('axe') || p.durability >= 100)) return 'Ремонт не требуется';
   if ((k === 'repair' || k === 'transmitter' || k === 'coil') && !bench) return 'Подойди к верстаку';
   if (k === 'axe' && p.owned.includes('axe')) return 'Уже есть';
-  if (plans[k] && p.builds.length >= 18) return 'Разбери старые постройки';
+  if (plans[k] && p.builds.length >= 128) return 'Разбери старые постройки';
+  if (['wall', 'door', 'window', 'roof'].includes(k) && !p.builds.some((b) => b.type === 'floor'))
+    return 'Сначала поставь фундамент';
   const scarce = missing(p, k);
   return scarce ? 'Нужно ещё · ' + scarce : '';
 }
@@ -98,21 +107,24 @@ export function craft(p, k, bench) {
 }
 export function build(p, site) {
   if (!site || site.error || !plans[site.type] || need(p, site.type)) return false;
+  if (structureError(p.builds, site)) return false;
   const { x, y, z, type, yaw } = site;
   adjust(p, type, -1);
   const b = { type, x, y, z, yaw };
+  if (type === 'door') b.open = false;
   p.builds.push(b);
   return b;
 }
 export function dismantle(p, b) {
   const i = p.builds.indexOf(b);
-  if (i < 0) return false;
+  if (i < 0 || demolitionError(p, b)) return false;
   p.builds.splice(i, 1);
   adjust(p, b.type, 1);
   return true;
 }
-export function useCamp(p, b, t) {
+export function useCamp(p, b, t, crowd = []) {
   if (!p.builds.includes(b) || b.ready > t) return;
+  if (b.type === 'door') return slideDoor(p, b, crowd);
   if (b.type === 'still') {
     if (p.flask && p.thirst > 95) return 'Фляга уже полна';
     p.flask = 1;

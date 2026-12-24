@@ -28,6 +28,58 @@ function adjust(root, bone, direction, angle) {
   axis.copy(direction).applyQuaternion(root.quaternion).applyQuaternion(parentFrame).normalize();
   bone.quaternion.premultiply(shift.setFromAxisAngle(axis, angle));
 }
+// Exact critically damped response to a constant target over a frame.
+// The torso follows the acceleration a little after the player pushes off.
+function spring(rate) {
+  let angle = 0,
+    velocity = 0;
+  return (target, dt) => {
+    if (target === null) {
+      angle = velocity = 0;
+      return;
+    }
+    const error = angle - target;
+    const impulse = (velocity + rate * error) * dt;
+    const decay = Math.exp(-rate * dt);
+    velocity = (velocity - rate * impulse) * decay;
+    angle = target + (error + impulse) * decay;
+    return angle;
+  };
+}
+
+// Split the acceleration tilt over the lumbar and thoracic spine. Keep
+// the gaze stable and avoid adding a second bank on free running turns.
+export function momentum(root, j) {
+  const pitch = spring(21),
+    roll = spring(23);
+  let vx = 0,
+    vz = 0,
+    ready = false;
+  return (p, dt, running, aim) => {
+    if (!p || !p.grounded || p.takeoff || p.roll || p.transition || p.swimming || dt > 0.15) {
+      ready = false;
+      pitch(null);
+      roll(null);
+      return;
+    }
+    const ax = ready && dt ? (p.vx - vx) / dt : 0;
+    const az = ready && dt ? (p.vz - vz) / dt : 0;
+    vx = p.vx;
+    vz = p.vz;
+    ready = true;
+    const sin = Math.sin(root.rotation.y),
+      cos = Math.cos(root.rotation.y);
+    const gain = 1 - 0.58 * aim;
+    const bend = pitch(0.15 * gain * Math.atan2(ax * sin + az * cos, 9.81), dt);
+    const tilt = roll(running ? 0 : -0.11 * gain * Math.atan2(ax * cos - az * sin, 9.81), dt);
+    adjust(root, j.Spine, X, bend * 0.62);
+    adjust(root, j.Spine1, X, bend * 0.38);
+    adjust(root, j.Spine1, Z, tilt);
+    adjust(root, j.Neck, X, -0.76 * bend);
+    adjust(root, j.Neck, Z, -0.68 * tilt);
+  };
+}
+
 function envelope(t, wait, up, hold, down) {
   return smoothstep(t, wait, wait + up) * (1 - smoothstep(t, wait + up + hold, wait + up + hold + down));
 }
@@ -209,9 +261,11 @@ export function actor(scene, female = false, i = 0, hostile = false, hero = true
     const weight = Math.tanh(2.6 * Math.sin(t * 0.82 + 0.26 * Math.sin(t * 0.69))) * still;
     const stride = actions.Walk.weight + actions.Run.weight;
     const runningWeight = actions.Run.weight;
-    const impulse = clamp((speed - previousSpeed) / Math.max(0.01, dt), -7, 7);
-    previousSpeed = speed;
-    inertialLean = toward(inertialLean, impulse * 0.015, dt, 6);
+    if (!hero) {
+      const impulse = clamp((speed - previousSpeed) / Math.max(0.01, dt), -7, 7);
+      previousSpeed = speed;
+      inertialLean = toward(inertialLean, impulse * 0.015, dt, 6);
+    }
     adjust(root, joints.Spine, X, (-inertialLean - 0.038 * runningWeight) * (1 - closed));
     adjust(root, joints.Spine2, X, 0.015 * inhale * still);
     adjust(root, joints.Spine1, Z, -0.048 * weight);
@@ -392,8 +446,11 @@ export function inhabitant(scene, i, worker = false) {
 }
 export function raiders(scene) {
   let id = 0;
-  return (gun) => {
-    const { root, joints, move, body } = actor(scene, id === 5, id++, true, false);
+  return (gun, mate) => {
+    const { root, joints, move, body } =
+      mate != null
+        ? actor(scene, mate === 1, [6, 3, 15][mate], false, false)
+        : actor(scene, id === 5, id++, true, false);
     const gear = group(root);
     const metal = surface(2, 0x828785),
       wood = surface(3),

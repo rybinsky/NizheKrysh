@@ -1,3 +1,4 @@
+import { formation } from './patrols.js';
 import { worldLimit } from './bounds.js';
 import { detects, report, approach } from './watch.js';
 import { sweptCover, knockback } from './combatContact.js';
@@ -277,7 +278,13 @@ export function combat(scene, camera, spawns, api) {
     fx = effects(scene, camera);
   const bots = spawns.map((s, i) => ({ id: i, art: makeBot(!!s.gun) }));
   const status = { bots, tick, reload, noise, distract, reset, scars: scars(scene, api.ray) };
-  const bodies = [...bots, ...(api.people || [])].map((actor) => ({ actor, sample: hitVolumes(actor) }));
+  const mates = api.mates || [];
+  const bodies = [...bots, ...mates, ...(api.people || [])].map((actor) => ({
+    actor,
+    sample: hitVolumes(actor),
+  }));
+  bodies.push(...(api.wild?.bodies || []));
+  const animateMates = formation(mates, bots, api, api.ground, move, visible, trace, injury, fx);
   let frame = 0;
   const surface = sweptCover(api.ray);
   const ground = api.ground,
@@ -308,12 +315,12 @@ export function combat(scene, camera, spawns, api) {
       Object.assign(b, {
         ...s,
         gun: !!s.gun,
-        hp: 100,
+        hp: s.raid || s.occupied ? 0 : 100,
         pushX: 0,
         pushZ: 0,
         yaw: b.id * 2.3,
         alert: 0,
-        fall: 0,
+        fall: s.raid || s.occupied ? 1 : 0,
         windup: 0,
         stun: 0,
         swing: 0,
@@ -361,6 +368,7 @@ export function combat(scene, camera, spawns, api) {
     status.scars.restore([]);
   }
   function noise(x, z, radius) {
+    api.wild?.noise(x, z, radius);
     for (const b of bots)
       if (b.hp > 0 && Math.hypot(b.x - x, b.z - z) < radius) {
         b.alert = 12;
@@ -448,6 +456,16 @@ export function combat(scene, camera, spawns, api) {
     a.pushX = (a.x - attacker.x) * scale;
     a.pushZ = (a.z - attacker.z) * scale;
     if (!a.civilian) return;
+    if (a.mate) {
+      a.stun = 0.29;
+      if (a.binding) a.binding.hp = a.hp;
+      if (!a.hp)
+        api.tell(
+          a.name + (a.binding && a.id !== 93 ? ' · Ранение · Помоги через O' : ' · Тяжёлое ранение'),
+          3,
+        );
+      return;
+    }
     a.stun = 0.34;
     a.speed = 0;
     a.yield = null;
@@ -590,6 +608,10 @@ export function combat(scene, camera, spawns, api) {
       status.kill = false;
       fx.sound('hit');
       for (const [victim, h] of hits) {
+        if (victim.deer) {
+          if (api.wild.hit(victim, h.amount)) status.kill = true;
+          continue;
+        }
         injury(victim, h.amount, p, buck ? 2.8 : gun ? 0.8 : name === 'axe' ? 3.25 : 1.95, true);
         if (victim.civilian) continue;
         victim.stun = gun && !buck ? 0.105 : name === 'axe' ? 0.37 : 0.27;
@@ -771,7 +793,7 @@ export function combat(scene, camera, spawns, api) {
     }
     const alert = b.alert > 0;
     if (!alert && b.patrol <= 0) {
-      const spawn = spawns[b.id];
+      const spawn = b.raidGoal || spawns[b.id];
       b.patrol = 4 + Math.random() * 5;
       b.wait = 0.55 + Math.random() * 1.3;
       b.goal = null;
@@ -847,7 +869,10 @@ export function combat(scene, camera, spawns, api) {
               !intercept(b, chest, target.clone(), false);
             fx.sound('axe', v(b.x, b.y + 1, b.z));
           }
-          if (hit) api.hurt(gun ? 7 : 10, b);
+          if (hit) {
+            if (p.mate) injury(p, gun ? 12 : 15, b, 0.42, false);
+            else api.hurt(gun ? 7 : 10, b);
+          }
         }
       }
     }
@@ -923,7 +948,14 @@ export function combat(scene, camera, spawns, api) {
     }
     camera.getWorldPosition(eye);
     camera.getWorldDirection(sight);
-    const ready = !p.swimming && !p.driving && !status.reloading && !p.transition && !p.roll && p.hp > 0;
+    const ready =
+      !status.fishing &&
+      !p.swimming &&
+      !p.driving &&
+      !status.reloading &&
+      !p.transition &&
+      !p.roll &&
+      p.hp > 0;
     status.aim += ((ready && aim && guns[weapon] ? 1 : 0) - status.aim) * (1 - Math.exp(-dt * 16));
     if (p.roll) status.aim = 0;
     frame++;
@@ -957,7 +989,7 @@ export function combat(scene, camera, spawns, api) {
     status.kick = kick;
     status.pump = pump;
     status.loading = status.reloading > 0 ? 1 - status.reloading / loadFull : 0;
-    if ((p.third && boom > 0.75) || p.roll || p.transition) model.root.visible = false;
+    if (status.fishing || (p.third && boom > 0.75) || p.roll || p.transition) model.root.visible = false;
     else
       model.animate(
         p,
@@ -988,6 +1020,7 @@ export function combat(scene, camera, spawns, api) {
           ? v(p.x, p.y + 1.404 - (p.duck || 0) * 0.46, p.z)
           : eye.clone().add(v(0, -0.18, 0));
     if (p.roll) target.set(p.x, p.y + 1.404 - 0.704 * Math.sin(Math.PI * p.roll.u), p.z);
+    animateMates(p, t, dt);
     for (const b of bots) {
       // A boat motor can raise an alert between ticks. During arrival,
       // release that pursuit as well as suppressing direct line of sight.
@@ -997,7 +1030,17 @@ export function combat(scene, camera, spawns, api) {
         b.goal = null;
         b.path.length = 0;
       }
-      enemy(b, t, dt, p, safe, target);
+      const ally = mates.find(
+        (a) =>
+          a.hp > 0 &&
+          a.binding &&
+          a.art.root.visible &&
+          b.hp &&
+          distance(a, b) < Math.min(distance(p, b), b.gun ? 22 : 8) &&
+          visible(b, v(a.x, a.y + 1.33, a.z)),
+      );
+      if (ally) enemy(b, t, dt, ally, false, v(ally.x, ally.y + 1.33, ally.z));
+      else enemy(b, t, dt, p, safe, target);
     }
   }
   reset();

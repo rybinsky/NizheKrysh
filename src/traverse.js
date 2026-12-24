@@ -234,7 +234,7 @@ export function space(solids, panes = []) {
     if (p.swimming || jump || run) p.crouch = false;
     p.duck = (p.duck || 0) + ((p.crouch && p.grounded ? 1 : 0) - (p.duck || 0)) * (1 - Math.exp(-dt * 13));
     const sprint = !input.aim && !input.melee && amount > 0 && run;
-    const pace = targetPace(p, input, sprint);
+    const pace = targetPace(p, input, sprint) * (input.encumbrance ?? 1);
     const speed = pace / Math.max(1, amount);
     const dx = (Math.sin(p.yaw) * f + Math.cos(p.yaw) * h) * speed;
     const dz = (-Math.cos(p.yaw) * f + Math.sin(p.yaw) * h) * speed;
@@ -256,7 +256,9 @@ export function space(solids, panes = []) {
         ? 4.3
         : p.grounded
           ? Math.min(contact, traction / Math.max(0.01, Math.hypot(dx - p.vx, dz - p.vz)))
-          : amount ? 1.45 : 0.24;
+          : amount
+            ? 1.45
+            : 0.24;
       const damp = 1 - Math.exp(-s * rate);
       const ax = (dx - p.vx) * damp,
         az = (dz - p.vz) * damp;

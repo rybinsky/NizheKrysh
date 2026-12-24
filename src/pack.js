@@ -4,8 +4,9 @@ import { group, box, cyl, mesh, batch, canvas, weather, rod, ring } from './mode
 import { wire, surface, photo } from './textures.js';
 
 // Canvas rescue pack. Mesh is authored in metres in the bind pose.
-export function pack(root) {
+export function pack(root, chest) {
   const g = group(root, 0, 1.247, 0.212);
+  g.name = 'Спасательный рюкзак';
   const map = photo('field', 3);
   const cloth = (color) => {
     const m = new T.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.024, color, roughness: 0.74 });
@@ -77,12 +78,16 @@ export function pack(root) {
     ],
     0.013,
   );
-  // Shortwave antenna, cord, D-ring and enamel flask.
-  soft(0x242931, -0.185, 0.04, 0.03, 0.072, 0.148, 0.076, 0.011);
-  cyl(g, 0x111318, -0.197, 0.131, 0.03, 0.012, 0.048);
-  rod(g, 0x212125, [-0.197, 0.15, 0.03], [-0.239, 0.468, 0.03], 0.0046);
+  ring(g, steel, 0.083, -0.158, 0.152, 0.022, 0.004).scale.y = 1.48;
+  batch(g);
+  // Keep expedition hardware in its own batch so it can be unequipped.
+  const cargo = group(g);
+  cargo.name = 'Походное снаряжение';
+  mesh(cargo, new RoundedBoxGeometry(0.072, 0.148, 0.076, 3, 0.011), 0x242931, -0.185, 0.04, 0.03);
+  cyl(cargo, 0x111318, -0.197, 0.131, 0.03, 0.012, 0.048);
+  rod(cargo, 0x212125, [-0.197, 0.15, 0.03], [-0.239, 0.468, 0.03], 0.0046);
   wire(
-    g,
+    cargo,
     edging,
     [
       [-0.2, 0.09, 0.03],
@@ -91,12 +96,52 @@ export function pack(root) {
     ],
     0.006,
   );
-  cyl(g, steel, 0.177, 0.006, 0.01, 0.042, 0.11);
-  cyl(g, edging, 0.177, 0.075, 0.01, 0.029, 0.032);
-  ring(g, steel, 0.083, -0.158, 0.152, 0.022, 0.004).scale.y = 1.48;
-  const roll = cyl(g, webbing, 0, -0.246, 0.048, 0.073, 0.405);
+  cyl(cargo, steel, 0.177, 0.006, 0.01, 0.042, 0.11);
+  cyl(cargo, edging, 0.177, 0.075, 0.01, 0.029, 0.032);
+  const roll = cyl(cargo, webbing, 0, -0.246, 0.048, 0.073, 0.405);
   roll.rotation.z = Math.PI / 2;
-  for (const x of [-0.132, 0.132]) cyl(g, edging, x, -0.246, 0.048, 0.077, 0.033).rotation.z = Math.PI / 2;
-  batch(g);
-  return g;
+  for (const x of [-0.132, 0.132])
+    cyl(cargo, edging, x, -0.246, 0.048, 0.077, 0.033).rotation.z = Math.PI / 2;
+  batch(cargo);
+
+  const vest = group(root, 0, 1.295, 0.016);
+  vest.name = 'Бронежилет';
+  const plate = cloth(0x45504a);
+  const front = new RoundedBoxGeometry(0.328, 0.32, 0.077, 3, 0.034);
+  const guard = new RoundedBoxGeometry(0.089, 0.147, 0.243, 3, 0.035);
+  const shoulder = new RoundedBoxGeometry(0.089, 0.042, 0.242, 2, 0.018);
+  for (const s of [-1, 1]) {
+    mesh(vest, front, plate, 0, -0.012, s * 0.152);
+    mesh(vest, guard, plate, s * 0.178, -0.064, 0);
+    mesh(vest, shoulder, webbing, s * 0.142, 0.21, 0).rotation.z = -s * 0.23;
+    for (const k of [-1, 1]) {
+      box(vest, edging, s * 0.13, 0.135, k * 0.142, 0.068, 0.177, 0.028).rotation.x = -k * 0.4;
+      box(vest, steel, s * 0.13, 0.083, k * 0.19, 0.062, 0.029, 0.012);
+      box(vest, webbing, s * 0.22, -0.062 + k * 0.032, 0, 0.012, 0.035, 0.199);
+    }
+    box(vest, ochre, s * 0.143, 0.223, 0, 0.089, 0.019, 0.043).rotation.z = -s * 0.23;
+  }
+  for (let i = 0; i < 3; i++) {
+    const y = -0.115 + 0.047 * i;
+    box(vest, webbing, 0, y, -0.193, 0.285, 0.028, 0.008);
+    for (let n = -2; n <= 2; n++) box(vest, edging, n * 0.05, y, -0.198, 0.005, 0.029, 0.003);
+  }
+  box(vest, edging, 0, 0.067, -0.193, 0.107, 0.068, 0.009);
+  for (const angle of [0, Math.PI / 2])
+    box(vest, ochre, 0, 0.067, -0.2, 0.014, 0.047, 0.004).rotation.z = angle;
+  batch(vest);
+  chest.attach(vest);
+  chest.attach(g);
+  const dry = g.position.clone(),
+    wet = new T.Vector3(0, -0.077, -0.023).applyQuaternion(g.quaternion),
+    compact = new T.Vector3(0, 0.037, -0.01).applyQuaternion(g.quaternion);
+  return (p, swimming) => {
+    g.visible = !p.inCar;
+    cargo.visible = !!p.gear?.pack;
+    vest.visible = p.gear?.armor > 0;
+    if (cargo.visible) g.scale.setScalar(1);
+    else g.scale.set(0.8, 0.81, 0.78);
+    g.position.copy(dry).addScaledVector(wet, swimming);
+    if (!cargo.visible) g.position.add(compact);
+  };
 }

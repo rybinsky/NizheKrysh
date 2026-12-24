@@ -4,6 +4,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { group, mesh, box, rod, cyl, ball, v, TAU } from './model.js';
 import { surface, wire } from './textures.js';
 import { breeze } from './weather.js';
+import { houseModels, houseMaterials } from './houseArt.js';
+import { houseSizes, bay, eave } from './house.js';
 
 const sides = [-1, 1];
 const brass = 0xc48c49,
@@ -112,7 +114,7 @@ function pack(p, m) {
   p.updateMatrixWorld();
   p.traverse((o) => {
     if (!o.isMesh) return;
-    const mat = o.material.map ? o.material : m.trim;
+    const mat = o.material.map || o.material === m.house?.light ? o.material : m.trim;
     const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
     const n = g.attributes.position.count;
     if (!g.index) g.setIndex(Array.from({ length: n }, (_, i) => i));
@@ -600,7 +602,7 @@ function cloth(p, m) {
 }
 
 const models = { wood, metal, cloth, bench, tent, still };
-const sizes = { bench: [1.8, 1.2], still: [1.6, 1.6], tent: [2.4, 2.6] };
+const sizes = { bench: [1.8, 1.2], still: [1.6, 1.6], tent: [2.4, 2.6], ...houseSizes };
 function place(o, b) {
   o.position.set(b.x, b.y, b.z);
   o.rotation.y = b.yaw || 0;
@@ -613,7 +615,7 @@ function outline(source, m, type, fill, fabric, line) {
   const [w, d] = sizes[type];
   const x = w * 0.5,
     z = d * 0.5,
-    y = 0.027;
+    y = type === 'roof' ? -eave + 0.027 : 0.027;
   const pts = [];
   if (type === 'tent') {
     for (const s of sides) {
@@ -643,6 +645,7 @@ function outline(source, m, type, fill, fabric, line) {
   for (const s of sides) {
     pts.push(v(s * x, y, -z), v(s * x, y, z), v(-x, y, s * z), v(x, y, s * z));
     pts.push(v(s * 0.21, y, z + 0.036), v(0, y, z + 0.211));
+    if (type === 'roof') for (const end of sides) pts.push(v(s * x, y, end * z), v(s * x, 0, end * z));
   }
   const boundary = new T.LineSegments(new T.BufferGeometry().setFromPoints(pts), line);
   boundary.renderOrder = 11;
@@ -662,7 +665,8 @@ export function campArt(scene) {
   fabric.side = T.DoubleSide;
   fabric.forceSinglePass = true;
   const line = new T.LineBasicMaterial({ transparent: true, opacity: 0.93, depthWrite: false });
-  const gauges = [];
+  const gauges = [],
+    doors = [];
   const water = new T.MeshStandardMaterial({
     color: 0x43babb,
     roughness: 0.21,
@@ -673,7 +677,10 @@ export function campArt(scene) {
   function template(type) {
     if (!prototypes.has(type)) {
       const p = new T.Group();
-      models[type](p, m);
+      if (houseModels[type]) {
+        m.house ??= houseMaterials();
+        houseModels[type](p, m.house);
+      } else models[type](p, m);
       prototypes.set(type, pack(p, m));
     }
     return prototypes.get(type);
@@ -723,11 +730,17 @@ export function campArt(scene) {
     bundles = nodes;
     nearBundles(p);
     buildings.clear();
-    gauges.length = 0;
+    gauges.length = doors.length = 0;
     for (const b of p.builds) {
       const model = template(b.type).clone();
       place(model, b);
       buildings.add(model);
+      if (b.type === 'door') {
+        const leaf = template('slider').clone();
+        leaf.position.x = b.open ? bay + 0.02 : 0;
+        model.add(leaf);
+        doors.push({ b, leaf });
+      }
       if (b.type === 'still') {
         const level = cyl(model, water, -0.011, 0.5, 0.389, 0.018, 0.59);
         const drop = ball(model, water, -0.219, 0.53, 0.589, 0.011, 0.018, 0.011);
@@ -759,6 +772,10 @@ export function campArt(scene) {
     for (const o of buildings.children) {
       const r2 = (p.x - o.position.x) ** 2 + (p.z - o.position.z) ** 2;
       o.visible = r2 < 96 ** 2;
+    }
+    for (const { b, leaf } of doors) {
+      const dx = (b.open ? bay + 0.02 : 0) - leaf.position.x;
+      leaf.position.x += T.MathUtils.clamp(dx, -dt * 4.5, dt * 4.5);
     }
     // The sight tube fills during the same minute as the gameplay timer.
     // A bead detaches from the tap and accelerates into the tin mug.

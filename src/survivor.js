@@ -3,7 +3,7 @@ import { motionLayer } from './motionLayer.js';
 import * as T from 'three';
 import { swimPose, swimCycle } from './swim.js';
 import { stroke, axeAngles, equipMotion } from './combatMotion.js';
-import { actor, transfer } from './actors.js';
+import { actor, momentum, transfer } from './actors.js';
 import { pack } from './pack.js';
 import { group, v, batch } from './model.js';
 import { surface, halo } from './textures.js';
@@ -14,10 +14,7 @@ const Q = () => new T.Quaternion();
 export function survivor(scene, geo) {
   const { root, body, joints: j, move, lookAt } = actor(scene);
   root.name = 'Каскад 07';
-  const bag = pack(root);
-  j.Spine2.attach(bag);
-  const dryPack = bag.position.clone(),
-    wetOffset = v(0, -0.077, -0.023).applyQuaternion(bag.quaternion);
+  const wear = pack(root, j.Spine2);
   const equip = equipMotion();
   let guard = 0;
   const gear = group(root),
@@ -83,10 +80,9 @@ export function survivor(scene, geo) {
     point(b, c, target.clone().sub(local(b)), weight);
     if (j[side + 'HandMiddle1']) point(c, j[side + 'HandMiddle1'], v(-s * 0.19, -0.15, -1), weight);
   }
-  // Follow the stride with a small amount of shoulder travel below the
-  // sights. Aim and reload keep both hands constrained to the weapon.
-  const placeFeet = geo && footing(geo, j, local, point);
+  const feet = footing(geo, root, body, j);
   const travel = motionLayer(j, body, local);
+  const balance = momentum(root, j);
   let shoulderSway = 0,
     carry = 0;
   let strafe = 0,
@@ -98,8 +94,12 @@ export function survivor(scene, geo) {
   return (p, t, dt, fight, ships, reach) => {
     const boat = ships.active,
       skiff = boat && boat.scale < 1;
-    bag.visible = !p.inCar;
+    const swim = p.swimming && !p.transition;
+    air += ((swim ? 1 : 0) - air) * (1 - Math.exp(-dt * 9));
+    wear(p, air);
+    if (p.inCar || boat || !p.third || reach <= 0.75) balance(null);
     if (p.inCar && scene.userData.seatDriver) {
+      feet.reset();
       heading = null;
       bank = 0;
       root.visible = true;
@@ -119,13 +119,14 @@ export function survivor(scene, geo) {
       shadow.scale.setScalar(1 + 0.22 * gap);
     }
     if (!root.visible) {
+      feet.reset();
       heading = null;
       bank = 0;
       return;
     }
-    const swim = p.swimming && !p.transition,
-      climb = p.transition,
+    const climb = p.transition,
       step = p.speed;
+    if (boat || swim || climb || p.roll) feet.reset();
     const { held, lower } = equip(
       p.weapon,
       dt,
@@ -151,8 +152,6 @@ export function survivor(scene, geo) {
     const lean = running ? clamp((turn * step * 0.033) / Math.max(0.001, dt), -0.145, 0.145) : 0;
     bank += (lean - bank) * (1 - Math.exp(-dt * 10));
     rise += ((!p.grounded && !swim && !boat && !climb ? 1 : 0) - rise) * (1 - Math.exp(-dt * 12));
-    air += ((swim ? 1 : 0) - air) * (1 - Math.exp(-dt * 9));
-    bag.position.copy(dryPack).addScaledVector(wetOffset, air);
     const phase = climb ? clamp(climb.elapsed / climb.duration, 0, 1) : 0;
     const tuck = Math.sin(phase * Math.PI),
       ladder = climb && Math.abs(climb.y - climb.y0) > 2.6;
@@ -166,6 +165,7 @@ export function survivor(scene, geo) {
     }
     const stride = move(dt, boat || swim || climb || p.roll ? 0 : step, 0, p.stepPhase);
     if (!boat && !swim && !climb) travel(p, stride, rise, held === 'fists' && !fight.swing);
+    if (!boat) balance(p, dt, running, aim);
     if (p.roll) {
       gear.visible = false;
       guard = 0;
@@ -177,29 +177,6 @@ export function survivor(scene, geo) {
     const direction = delta(Math.atan2(p.vx, -p.vz) - heading);
     const fixed = !free && p.grounded && step > 0.25 && !climb && !swim && !boat;
     strafe += ((fixed ? Math.min(step / 1.35, 1) : 0) - strafe) * (1 - Math.exp(-dt * 15));
-    if (fixed && strafe > 0.01 && Math.abs(direction) > 0.045) {
-      for (const side of ['Right', 'Left']) {
-        const hip = j[side + 'UpLeg'],
-          knee = j[side + 'Leg'],
-          ankle = j[side + 'Foot'];
-        const thigh = local(knee).sub(local(hip)),
-          shin = local(ankle).sub(local(knee));
-        const rotate = (d) => {
-          const swing = d.z * strafe;
-          d.x -= Math.sin(direction) * swing * 0.77;
-          d.z += (Math.cos(direction) - 1) * swing;
-          return d;
-        };
-        point(hip, knee, rotate(thigh));
-        point(knee, ankle, rotate(shin));
-        point(
-          ankle,
-          j[side === 'Left' ? 'lToes' : 'rToes'],
-          v(0.19 * Math.sin(direction), -0.48, -1),
-          strafe,
-        );
-      }
-    }
     // Add the leading knee and counter-swing of a running jump to the
     // standing jump capture. Preserve the lead side until touchdown.
     if (p.grounded) lead = local(j.RightFoot).z < local(j.LeftFoot).z ? 1 : -1;
@@ -276,17 +253,15 @@ export function survivor(scene, geo) {
     if (low > 0.001) {
       body.position.y -= low;
       j.Spine.rotateX(0.13 * p.duck);
-      for (const [side, s] of [
-        ['Left', -1],
-        ['Right', 1],
-      ]) {
-        const phase = Math.sin(p.stepPhase) * s * Math.min(step, 1);
-        point(j[side + 'UpLeg'], j[side + 'Leg'], v(s * 0.21, -0.59 + 0.21 * phase, -0.87), p.duck);
-        point(j[side + 'Leg'], j[side + 'Foot'], v(0, -0.62 - 0.12 * phase, 0.84 - 0.37 * phase), p.duck);
-        point(j[side + 'Foot'], j[s > 0 ? 'rToes' : 'lToes'], v(s * 0.05, -0.23, -1), p.duck);
-      }
     }
-    placeFeet?.(p, dt);
+    feet.place(p, dt, stride, direction, strafe);
+    if (fight.fishing) {
+      gear.visible = false;
+      arm('Right', v(0.19, 1.24 - low, -0.38), 1);
+      arm('Left', v(0.025, 1.12 - low, -0.355), 1);
+      return;
+    }
+    // Move the carried weapon with the corrected stride except when aiming.
     const gait = p.grounded ? Math.min(step / 3.4, 1) : 0;
     const freeCarry = (1 - aim) * (1 - reload) * (1 - swing) * (1 - Math.min(1, fight.kick * 5));
     const lag = 1 - Math.exp(-dt * 13);

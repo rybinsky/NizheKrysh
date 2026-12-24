@@ -8,7 +8,7 @@ const sides = [-1, 1];
 const shoulder = (x, z) =>
   Math.abs(z - 90) < 5.7 ||
   Math.abs(x) < 6.9 ||
-  (Math.abs(x)<13 && z>88 && z<104) ||
+  (Math.abs(x) < 13 && z > 88 && z < 104) ||
   Math.hypot(Math.abs(x) - 99, z - 90) < 10.4 ||
   (x > 69 && x < 90 && z >= 94 && z < 105);
 const harbor = (x, z) => x >= 38 && x <= 58 && z < 81;
@@ -116,7 +116,12 @@ function groundMaterial(random, solids) {
     }
     for (let j = 0; j < 17500; j++) {
       c.fillStyle = j % 3 ? '#10131055' : '#e5c0874a';
-      c.fillRect(random() * 220 - 110, 72 + 44 * random(), 0.025 + random() * 0.146, 0.025 + random() * 0.066);
+      c.fillRect(
+        random() * 220 - 110,
+        72 + 44 * random(),
+        0.025 + random() * 0.146,
+        0.025 + random() * 0.066,
+      );
     }
     for (const b of solids)
       if (b.bottom === hill) {
@@ -146,12 +151,19 @@ export function gravel(map, tilesX, tilesZ) {
   grit.wrapS = grit.wrapT = T.MirroredRepeatWrapping;
   grit.repeat.set(tilesX, tilesZ);
   grit.needsUpdate = true;
+  const maps = ['leaves_diff', 'leaves_nor_gl', 'leaves_rough'].map((id) => {
+    const q = photo(id);
+    q.wrapS = q.wrapT = T.RepeatWrapping;
+    if (id !== 'leaves_diff') q.colorSpace = T.NoColorSpace;
+    return { value: q };
+  });
   const m = new T.MeshStandardMaterial({ map, bumpMap: grit, bumpScale: 0.038, roughness: 0.93 });
   m.userData.roadSurface = true;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.rainLevel = breeze.squall;
+    [sh.uniforms.forestColor, sh.uniforms.forestNormal, sh.uniforms.forestRough] = maps;
     sh.fragmentShader =
-      'uniform float rainLevel;\n' +
+      'uniform sampler2D forestColor,forestNormal,forestRough; uniform float rainLevel;\n' +
       sh.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -159,45 +171,103 @@ export function gravel(map, tilesX, tilesZ) {
      #include <map_fragment>
      vec3 dirt=texture2D(bumpMap,vBumpMapUv).rgb;
      vec3 dust=texture2D(bumpMap,vBumpMapUv*3.65+dirt.gb*.09).rgb;
+     float tint=diffuseColor.g-diffuseColor.b;
+     float organic=smoothstep(.008,.05,tint)*(1.-smoothstep(30.,78.,length(vViewPosition)));
+     vec2 forestUV=vBumpMapUv*.8+vec2(dirt.g,dirt.r)*.016;
+     vec3 leaf=texture2D(forestColor,forestUV).rgb;
+     float variation=texture2D(forestRough,forestUV).g;
      float wet=rainLevel*(1.-smoothstep(.24,.57,dirt.g*.61+dust.r*.26));
      diffuseColor.rgb*=mix(.57,1.35,dirt.r)*mix(.65,1.33,dust.r)*(1.-.39*wet);
+     diffuseColor.rgb=mix(diffuseColor.rgb,leaf*vec3(.78,.89,.72)*(.53+3.1*diffuseColor.g)*(1.-.42*rainLevel),.8*organic);
    `,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `
      #include <roughnessmap_fragment>
-     roughnessFactor=mix(.92,.19,wet);
+     roughnessFactor=mix(mix(.92,.19,wet),variation*(1.-rainLevel*.4),organic);
+   `,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+     #include <normal_fragment_maps>
+     vec2 tilt=(texture2D(forestNormal,forestUV).xy*2.-1.)*.73*organic;
+     normal=normalize(normal+mat3(viewMatrix)*vec3(tilt.x,0.,-tilt.y));
    `,
         );
   };
   return m;
 }
 
-export function grassTuft(random) {
+// Curved, root-anchored ribbons. Each tuft shares a gust yet bends outwards
+// from separate crowns. Keep the same 90 random draws as the original tuft
+// so the road's seeded tree trunks remain in the same places on old saves.
+export function grassTuft(random, bloom = false) {
   const xyz = [],
     uv = [],
-    colors = [];
+    colors = [],
+    indices = [];
+  function point(x, y, z, u, v, r, g, b) {
+    xyz.push(x, y, z);
+    uv.push(u, v);
+    colors.push(r, g, b);
+  }
   for (let i = 0; i < 18; i++) {
-    const x = random() - 0.5,
-      z = random() - 0.5,
-      h = 0.15 + random() * 0.39;
-    const a = i * 2.4,
-      u = 0.022 * Math.sin(a),
-      d = 0.022 * Math.cos(a);
-    xyz.push(x - u, 0, z - d, x + u, 0, z + d, x + d * 7, h, z - u * 7);
-    uv.push(0, 0, 1, 0, 0.5, 1);
-    colors.push(
-      0.085,
-      0.057,
-      0.016,
-      0.085,
-      0.057,
-      0.016,
-      0.46 + random() * 0.19,
-      0.38 + random() * 0.12,
-      0.119,
-    );
+    const cx = (random() - 0.5) * 1.6,
+      cz = (random() - 0.5) * 1.6;
+    const growth = 0.14 + random() * 0.31,
+      hue = random(),
+      az = random() * Math.PI * 2;
+    for (let k = 0; k < 2; k++) {
+      const a = az + k * 2.25,
+        dx = Math.cos(a),
+        dz = Math.sin(a);
+      const stem = i % 8 === 1 && !k,
+        h = growth * (stem ? 1.52 : k ? 0.78 : 1);
+      const w = stem ? 0.006 : 0.011 + hue * 0.005;
+      const reach = h * (stem ? 0.24 : 0.53 + hue * 0.37);
+      const start = xyz.length / 3;
+      for (const side of [-1, 1])
+        point(cx + side * w * dz, 0, cz - side * w * dx, side * 0.5 + 0.5, 0, 0.042, 0.048, 0.012);
+      for (const side of [-1, 1])
+        point(
+          cx + dx * reach * 0.26 + side * w * 0.68 * dz,
+          h * 0.64,
+          cz + dz * reach * 0.26 - side * w * 0.68 * dx,
+          side * 0.5 + 0.5,
+          h * 0.64,
+          0.19 + 0.14 * hue,
+          0.238 + 0.069 * hue,
+          0.052,
+        );
+      const x = cx + dx * reach,
+        z = cz + dz * reach;
+      point(x, h, z, 0.5, h, 0.51 + 0.28 * hue, 0.56 + 0.11 * hue, 0.175);
+      indices.push(
+        start,
+        start + 1,
+        start + 2,
+        start + 2,
+        start + 1,
+        start + 3,
+        start + 2,
+        start + 3,
+        start + 4,
+      );
+      if (!stem) continue;
+      const n = start + 5,
+        head = bloom ? [1, 0.47, 0.054] : [0.75, 0.54, 0.205];
+      const r = bloom ? 0.034 : 0.012;
+      for (let l = 0; l < 2; l++) {
+        const u = l ? 0 : r,
+          v = l ? r : 0;
+        point(x - u, h + 0.024, z - v, 0.4, h, ...head);
+        point(x + u, h + 0.024, z + v, 0.6, h, ...head);
+        point(x + dx * 0.039, h + (bloom ? 0.045 : 0.093), z + dz * 0.039, 0.5, h + 0.03, ...head);
+        indices.push(n + l * 3, n + l * 3 + 1, n + l * 3 + 2, n + l * 3 + 1, n + l * 3, start + 4);
+      }
+    }
   }
   const g = new T.BufferGeometry();
   for (const [k, a, n] of [
@@ -206,6 +276,7 @@ export function grassTuft(random) {
     ['color', colors, 3],
   ])
     g.setAttribute(k, new T.Float32BufferAttribute(a, n));
+  g.setIndex(indices);
   g.computeVertexNormals();
   return g;
 }
@@ -313,7 +384,8 @@ export function upland(scene) {
       );
     cyl(yard, steel, x, hill + h + 0.33, 108, 0.412, 0.71);
     for (let u of sides) put(steel, x + u * 0.31, 105.511, 0.056, h + 0.63, 0.062);
-    for (let j = 0; j < Math.floor(h / 0.34); j++) put(steel, x, 105.51, 0.621, 0.047, 0.052, j * 0.34 + 0.23);
+    for (let j = 0; j < Math.floor(h / 0.34); j++)
+      put(steel, x, 105.51, 0.621, 0.047, 0.052, j * 0.34 + 0.23);
   }
   for (let k = 0; k < 2; k++) {
     const x = -58 - k * 3;
@@ -494,7 +566,9 @@ export function upland(scene) {
   const clearLand = (x, z, r) =>
     !harbor(x, z) &&
     !shoulder(x, z) &&
-    !solids.some((o) => o.top > hill && Math.abs(o.x - x) < o.w * 0.5 + r && Math.abs(o.z - z) < o.d * 0.5 + r);
+    !solids.some(
+      (o) => o.top > hill && Math.abs(o.x - x) < o.w * 0.5 + r && Math.abs(o.z - z) < o.d * 0.5 + r,
+    );
   function tree(x, z, h) {
     if (!clearLand(x, z, 0.93)) return;
     const r = h * 0.013;

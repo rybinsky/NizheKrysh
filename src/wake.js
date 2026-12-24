@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { armStroke, swimCycle, drive } from './swim.js';
-import { height, gravity, surfaceGLSL } from './hydrodynamics.js';
+import { height, gravity, surfaceGLSL, surge } from './hydrodynamics.js';
 import { breeze } from './weather.js';
 import { roll } from './model.js';
 export function wakes(scene) {
@@ -15,7 +15,7 @@ export function wakes(scene) {
   geo.setAttribute('position', new T.BufferAttribute(pts, 3).setUsage(T.DynamicDrawUsage));
   geo.setAttribute('data', new T.BufferAttribute(attr, 3).setUsage(T.DynamicDrawUsage));
   const foam = new T.ShaderMaterial({
-    uniforms: { night: breeze.darkness, uTime: { value: 0 }, pixels: { value: 800 } },
+    uniforms: { surge, night: breeze.darkness, uTime: { value: 0 }, pixels: { value: 800 } },
     transparent: true,
     depthWrite: false,
     vertexShader:

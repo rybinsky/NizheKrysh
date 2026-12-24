@@ -24,7 +24,14 @@ const html = read('src/index.html', 'utf8')
       .join(''),
   )
 
-  .replace('/*CSS*/', () => read('src/ui.css', 'utf8') + read('src/survival.css', 'utf8'))
+  .replace(
+    /@(leaves_diff|leaves_nor_gl|leaves_rough)/g,
+    (_, key) => 'data:image/jpeg;base64,' + read('assets/' + key + '.jpg').toString('base64'),
+  )
+  .replace(
+    '/*CSS*/',
+    () => read('src/ui.css', 'utf8') + read('src/survival.css', 'utf8') + read('src/community.css', 'utf8'),
+  )
   .replace(
     /@(locals|crew|field|city|call|horizon|facade|birch|surfaces|interior|cabin)/g,
     (_, key) => 'data:image/png;base64,' + read('assets/' + key + '.png').toString('base64'),

@@ -3,6 +3,7 @@ import { distance } from './route.js';
 import { goods } from './camp.js';
 import {
   sites,
+  blockaded,
   station,
   completed,
   atStation,
@@ -126,7 +127,20 @@ function postType(c, s) {
   return c.done[s.id] === 'people' ? 'Приют' : 'Цех';
 }
 
-export function campaignPanels({ p, show, row, commit, resume, save, tone, ships, time, journal, map }) {
+export function campaignPanels({
+  p,
+  show,
+  row,
+  commit,
+  resume,
+  save,
+  tone,
+  ships,
+  time,
+  journal,
+  map,
+  community,
+}) {
   const c = p.campaign;
   const back = ['В игру', resume, true];
   const region = ['Вторая волна · U', campaignJournal];
@@ -191,7 +205,9 @@ export function campaignPanels({ p, show, row, commit, resume, save, tone, ships
         missing = prerequisite(p, s),
         active = c.active === id;
       const desc = resolved
-        ? postType(c, s) + ' · Запасы и заказы'
+        ? blockaded(p, s.id)
+          ? 'Гарь · Освободи пост'
+          : postType(c, s) + ' · Запасы и заказы'
         : missing
           ? 'Сначала · ' + missing
           : equipment(p, s);
@@ -392,6 +408,17 @@ export function campaignPanels({ p, show, row, commit, resume, save, tone, ships
   }
 
   function store(s) {
+    const exchange = ['Торговля и оборона', () => community(4)];
+    if (blockaded(p, s.id)) {
+      show(
+        'campaign',
+        s.label + '　/　Гарь',
+        'Пост захвачен',
+        'Устрани налётчиков в радиусе 25 метров. Затем открой «Территории» у пульта и верни пост. До освобождения поставки и заказы остановлены.',
+        [back, exchange],
+      );
+      return;
+    }
     const { clinic, stores, delay } = postSupply(p, s);
     const selected = briefings[s.id][c.done[s.id] === 'people' ? 2 : 3];
     const q = show(
@@ -401,7 +428,7 @@ export function campaignPanels({ p, show, row, commit, resume, save, tone, ships
       s.id === 'dam'
         ? endings[c.done.dam]
         : selected + '. Пост на связи. Запасы пополняются каждые ' + delay / 60 + ' мин.',
-      [back, region, ['Навыки', training]],
+      [back, region, ['Навыки', training], ...(!s.island && s.id !== 'dam' ? [exchange] : [])],
     );
     const wait = Math.ceil((c.nextStock[s.id] || 0) - time());
     row(

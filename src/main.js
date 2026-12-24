@@ -638,11 +638,13 @@ function newGame(road) {
     ],
   ]);
 }
+$('settle').onclick = () => newGame('camp');
 $('overland').onclick = () => newGame(true);
 $('survive').onclick = () => newGame(false);
 $('continue').hidden = !hasSave();
 if (!$('continue').hidden) {
-  $('overland').classList.remove('primary');
+  $('settle').classList.remove('primary');
+  $('settle').textContent = 'Заново · Община';
   $('overland').textContent = 'Заново · Шоссе';
   $('survive').textContent = 'Заново · Вода';
 }
@@ -672,7 +674,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (mode === 'home') {
-    if (e.code === 'Enter') openGame(hasSave(), true);
+    if (e.code === 'Enter') openGame(hasSave(), 'camp');
     return;
   }
   keys.add(e.code);

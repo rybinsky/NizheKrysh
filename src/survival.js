@@ -1,3 +1,9 @@
+import { clearing, home, initCommunity, protection, burden, communityStep, conflicts } from './community.js';
+import { squad, defend, reservePatrol, occupiers } from './patrols.js';
+import { useCamp, demolitionError, sheltered } from './camp.js';
+import { wildlife } from './wildlife.js';
+import { encampment } from './encampment.js';
+import { setSurge } from './hydrodynamics.js';
 import { turbines, windfarm, windInteraction } from './windfarm.js';
 import { restoreRoad, newBank } from './restore.js';
 import { regionalTalk } from './regionalResidents.js';
@@ -7,6 +13,7 @@ import { outposts } from './outposts.js';
 import { district, fieldStock, islandRects, outpostGuards, portDocks, regionalGuide } from './frontier.js';
 import {
   campaignGoal,
+  station,
   campaignProgress,
   campaignTick,
   initCampaign,
@@ -21,7 +28,7 @@ import { cycle, findWeapon, guideText, hotbar, icon, slots, wheelGesture } from 
 import { beginRoll, dip } from './parkour.js';
 import { dispatchArt, stationBlockers } from './dispatchArt.js';
 import { campArt } from './campArt.js';
-import { buildingBlock, placement, salvage } from './placement.js';
+import { buildingBlocks, closestCamp, placement, salvage } from './placement.js';
 import { ledger } from './ledger.js';
 import { initCamp, goods, plans, collect, drink, available, hydrate, dismantle, build } from './camp.js';
 import {
@@ -105,7 +112,10 @@ export async function launch(restore, roadStart = false) {
   if (!nativeMouse) mouse.enable();
   sound();
   for (const a of document.querySelectorAll('#home button')) a.disabled = true;
-  write(restore ? 'continue' : roadStart ? 'overland' : 'survive', 'Подготовка мира…');
+  write(
+    restore ? 'continue' : roadStart === 'camp' ? 'settle' : roadStart ? 'overland' : 'survive',
+    'Подготовка мира…',
+  );
   try {
     await decoded();
     await loadActors();
@@ -137,6 +147,7 @@ export async function launch(restore, roadStart = false) {
   const field = fieldStock(geo);
   land.blocks.push(...landRects, ...islandRects, ...turbines);
   sky.shoreline?.([...land.blocks, ...houses.blocks.slice(6)]);
+  const clearingTick = encampment(scene, geo);
   const sight = clearSight(scene.children.filter((o) => o.isGroup));
   const outside = environment(scene, land.trees, plots);
   const p = fresh(),
@@ -221,6 +232,7 @@ export async function launch(restore, roadStart = false) {
     impactYaw = 0;
   function hurt(amount, source) {
     if (p.hp <= 0 || t < shield) return;
+    if (source && p.gear) amount = protection(p, amount);
     p.hp = Math.max(0, p.hp - amount);
     blood = 0.58;
     tone(85, 0.16, 0.18);
@@ -238,7 +250,15 @@ export async function launch(restore, roadStart = false) {
       );
     }
   }
-  const fight = combat(scene, cam, [...spawns, ...patrol, ...outpostGuards], {
+  const mates = squad(raiders(scene));
+  const wild = wildlife(scene, p, geo, { tell, save });
+  const fight = combat(scene, cam, [...spawns, ...patrol, ...outpostGuards, ...reservePatrol, ...occupiers], {
+    mates,
+    wild,
+    geo,
+    trophy(b) {
+      world.add({ x: b.x, y: b.y + 0.02, z: b.z }, 'pack', b.y < 0);
+    },
     makeBot: raiders(scene),
     people: world.people,
     fright: world.fright,
@@ -259,12 +279,13 @@ export async function launch(restore, roadStart = false) {
   const printShadows = footfall(scene, geo, [
     scene.getObjectByName('Каскад 07'),
     ...world.people.map((a) => a.art.root),
+    ...mates.map((a) => a.art.root),
     ...fight.bots.map((a) => a.art.root),
   ]);
 
   const stones = lure(scene, geo, fight, tell, tone, smash);
-  const crowd = [...world.people, ...fight.bots];
-  const contacts = indicators($('contacts'), cam, geo, world.people, fight.bots);
+  const crowd = [...world.people, ...fight.bots, ...mates];
+  const contacts = indicators($('contacts'), cam, geo, [...world.people, ...mates], fight.bots);
   const baseItems = world.items.length;
   function save() {
     if (p.hp <= 0 || p.transition || !autosave) return false;
@@ -334,7 +355,7 @@ export async function launch(restore, roadStart = false) {
     if (saved.vehicle >= 0) ships.board(ships.boats[saved.vehicle], p);
     saved.bots.forEach((a, i) => {
       Object.assign(fight.bots[i], a);
-      if (!a.hp) fight.bots[i].fall = 1;
+      fight.bots[i].fall = a.hp ? 0 : 1;
     });
     saved.panes.forEach((i) => houses.breakPane(houses.windows[i]));
     houses.tick(t, 2, p);
@@ -362,7 +383,22 @@ export async function launch(restore, roadStart = false) {
   initDispatch(p, !!saved);
   initCamp(p);
   initCampaign(p);
-  if (!saved && roadStart) {
+  initCommunity(p, t);
+  if (!saved && roadStart === 'camp') {
+    Object.assign(p, {
+      x: clearing.x,
+      z: clearing.z + 2.75,
+      y: 1.25,
+      yaw: 0,
+      pitch: -0.09,
+      stock: { wood: 15, metal: 7, cloth: 4 },
+    });
+    p.food.meal = 4;
+    give(p, 'axe');
+    give(p, 'pistol');
+    p.weapon = 'fists';
+    p.community.route = 'camp';
+  } else if (!saved && roadStart) {
     Object.assign(p, { x: 0, z: 69, yaw: Math.PI, pitch: -0.11 });
     markSite(p, 'mill');
   }
@@ -371,8 +407,9 @@ export async function launch(restore, roadStart = false) {
   const animateDispatch = dispatchArt(portScene),
     camp = campArt(scene);
   const blocks = new Map();
-  for (const b of p.builds) blocks.set(b, geo.add(buildingBlock(b)));
+  for (const b of p.builds) blocks.set(b, buildingBlocks(b).map(geo.add));
   if (saved && !saved.p.campaign) restoreRoad(p, geo);
+  wild.reset();
   const vehicle = truck(scene, p, geo, crowd, tell, hurt, tone, renderer);
   let nodes,
     refresh = Infinity,
@@ -384,7 +421,34 @@ export async function launch(restore, roadStart = false) {
     camp.sync(p, nodes);
   }
   sync();
+  function nextTask() {
+    if (!home(p)) return ['Заложить фундамент', 'K · Фундамент → E поставить'];
+    if (!Object.keys(p.community.crew).length) return ['Нанять спутника', 'O · Отряд → Тимур'];
+    if (!p.builds.some((b) => b.type === 'roof'))
+      return ['Накрыть дом', 'Встань на настил · K → две стены и крыша'];
+    if (!p.community.ally) return ['Найти союзников', 'O · Территории → поддержать фракцию'];
+    if (!p.community.corridor) return ['Открыть шоссе', 'O · Обзор → Первый конвой'];
+    return ['Снабжать общину', 'O · Склад и территории'];
+  }
+  function localGoal() {
+    const c = p.community,
+      id = c.route;
+    if (!id || loaded(p)) return;
+    const q = id === 'camp' ? clearing : id === 'home' ? home(p) : id === 'event' ? c.event : station[id];
+    if (!q) return;
+    const build = id === 'camp' && distance(p, clearing) < 12;
+    const [mission, hint] = build ? nextTask() : [];
+    const title = build
+      ? mission
+      : id === 'event'
+        ? conflicts[q.kind]
+        : id === 'home'
+          ? 'Вернуться домой'
+          : q.label;
+    return { ...q, label: q.label || 'Дом', title, hint, local: true, campaign: true, dock: docks[0] };
+  }
   const target = () =>
+    localGoal() ??
     campaignGoal(p) ??
     (p.trackRoad && !p.coil
       ? { ...depot, dock: docks[0], title: 'Забрать катушку', label: 'Блокпост' }
@@ -407,6 +471,10 @@ export async function launch(restore, roadStart = false) {
         };
       const turn = turnMarker(p, roadPath(goal));
       if (turn) return turn;
+    }
+    if (goal.local && !p.driving && distance(p, goal) < 16) {
+      const detail = goal.hint || 'O · Община';
+      return { point: { ...goal, y: 2.2 }, label: goal.label, detail };
     }
     if (goal.campaign) return regionalGuide(p, goal, ships);
     if (goal.label === 'Блокпост') {
@@ -431,7 +499,7 @@ export async function launch(restore, roadStart = false) {
   const near = (q) => Math.abs(q.y - p.y) < 1.38 && distance(p, q) < 2.42;
   function closest() {
     if (p.swimming || p.driving || room) return null;
-    return nearest(p.builds, p, 2.42, (b) => near(b) && visible(b, b.y + 0.85, blocks.get(b)));
+    return closestCamp(p, geo);
   }
   function atTrade() {
     return (
@@ -466,23 +534,39 @@ export async function launch(restore, roadStart = false) {
     const site = spot(),
       b = build(p, site);
     if (!b) return tell(site.error || 'Не хватает материалов', 1.5);
-    blocks.set(b, geo.add(buildingBlock(b)));
+    blocks.set(b, buildingBlocks(b).map(geo.add));
     cancelBuild();
     sync();
     save();
     tone(160, 0.16);
-    tell(plans[b.type][0] + ' · Подойди и нажми E');
+    tell(
+      b.type === 'floor'
+        ? 'Встань на настил · K стены и крыша · O отряд'
+        : b.type === 'door'
+          ? 'E открыть или закрыть дверь'
+          : plans[b.type][0] + ' · K мастерская',
+    );
   }
   function remove(b) {
+    const why = demolitionError(p, b);
+    if (why) {
+      resume();
+      tell(why);
+      return;
+    }
     if (!dismantle(p, b)) return;
-    geo.remove(blocks.get(b));
+    blocks.get(b).forEach(geo.remove);
     blocks.delete(b);
+    if (!home(p)) {
+      if (p.community.route === 'home') p.community.route = 'camp';
+      for (const mate of Object.values(p.community.crew)) mate.role = 'follow';
+    }
     sync();
     save();
     resume();
     tell('Материалы возвращены');
   }
-  const { journal, workshop, trading, campaignJournal, campaignInteraction } = ledger({
+  const { journal, workshop, trading, campaignJournal, campaignInteraction, community } = ledger({
     p,
     dialog,
     panel,
@@ -499,6 +583,8 @@ export async function launch(restore, roadStart = false) {
     remove,
     closest,
     atTrade,
+    mates,
+    fight,
   });
 
   const context = () => ({
@@ -507,7 +593,7 @@ export async function launch(restore, roadStart = false) {
     flats: houses,
     land,
     fleet: ships,
-    people: world.people,
+    people: [...world.people, ...mates.filter((a) => a.art.root.visible)],
     items: world.items,
     combat: fight,
     target: target(),
@@ -596,6 +682,7 @@ export async function launch(restore, roadStart = false) {
             else tell(p.med ? 'Здоровье полное' : 'Нет аптечек');
           },
         ],
+        ['Еда и броня · O', () => community(2)],
         ['Создать · K', () => workshop()],
         ['В игру  ·  I', resume, true],
       ],
@@ -631,6 +718,7 @@ export async function launch(restore, roadStart = false) {
       dialog.querySelector('section').append(button);
     });
   }
+  $('showCommunity').onclick = () => community();
   $('showJournal').onclick = journal;
   $('showCampaign').onclick = campaignJournal;
   $('showCamp').onclick = () => workshop();
@@ -641,7 +729,7 @@ export async function launch(restore, roadStart = false) {
     const goal = target();
     panel(
       'pause',
-      'Каскад　 /　 ' + (fps > 0 ? Math.round(fps) + ' кадр/с' : 'Вторая волна'),
+      'Каскад　 /　 ' + (fps > 0 ? Math.round(fps) + ' кадр/с' : 'Сосновый лог'),
       'Пауза',
       '<p>' +
         goal.label +
@@ -654,6 +742,7 @@ export async function launch(restore, roadStart = false) {
         '</p>',
       [
         ['Продолжить', resume, true],
+        ['Община · O', () => community()],
         ['Журнал · J', journal],
         ['Вторая волна · U', campaignJournal],
         ['Мастерская · K', () => workshop()],
@@ -911,6 +1000,7 @@ export async function launch(restore, roadStart = false) {
         '</p>',
       [
         ['Продолжить', resume, true],
+        ['Община · O', () => community()],
         ['Журнал · J', journal],
         ['Вторая волна · U', campaignJournal],
         ['Мастерская · K', () => workshop()],
@@ -979,6 +1069,7 @@ export async function launch(restore, roadStart = false) {
     return !hit || hit.solid === self;
   }
   function interaction() {
+    if (wild.fishing) return wild.interact();
     if (blueprint) return [spot().error || 'Поставить · ' + plans[blueprint][0], place, true];
     if (p.transition || p.roll) return;
     const carAction =
@@ -1143,7 +1234,22 @@ export async function launch(restore, roadStart = false) {
         },
       ];
     const site = closest();
-    if (site) return [plans[site.type][0] + ' · Использовать', () => workshop(site)];
+    if (site?.type === 'door')
+      return [
+        site.open ? 'Закрыть дверь' : 'Открыть дверь',
+        () => {
+          tell(useCamp(p, site, t, crowd));
+          save();
+        },
+      ];
+    if (site && ['tent', 'bench', 'still'].includes(site.type))
+      return [plans[site.type][0] + ' · Использовать', () => workshop(site)];
+    const mate = nearest(mates.slice(0, 3), p, 2.1, (a) => a.art.root.visible && visible(a, a.y + 1.3));
+    if (mate) return [mate.name + ' · Отряд', () => community(1)];
+    if (!p.driving && distance(p, { x: 38, z: 136 }) < 2.1 && visible({ x: 38, z: 135.5 }, 2.43))
+      return ['Рация · Обстановка на постах', () => community(4)];
+    if (!p.driving && distance(p, { x: 34, z: 140 }) < 2.5)
+      return ['Костёр · Приготовить еду', () => community(2)];
     const actor = nearest(
       world.people,
       p,
@@ -1273,6 +1379,7 @@ export async function launch(restore, roadStart = false) {
       const l = geo.ledge(p);
       if (l) return ['Подтянуться', () => geo.climb(p, l.x, l.y, l.z)];
     }
+    return wild.interact();
   }
   function key(e) {
     if (e.ctrlKey || e.metaKey || (e.altKey && !e.code.startsWith('Alt'))) return;
@@ -1281,8 +1388,14 @@ export async function launch(restore, roadStart = false) {
     if (e.repeat) return;
     if (paused) {
       if ((paused === 'journal' && k === 'KeyJ') || (paused === 'workshop' && k === 'KeyK')) return resume();
+      if (k === 'KeyO' && !['death', 'finish', 'lock'].includes(paused))
+        return paused === 'community' ? resume() : community();
       if (paused === 'campaign' && k === 'KeyU') return resume();
-      if (['pause', 'finish', 'journal', 'campaign', 'inventory', 'workshop', 'map'].includes(paused)) {
+      if (
+        ['pause', 'finish', 'journal', 'campaign', 'inventory', 'workshop', 'map', 'community'].includes(
+          paused,
+        )
+      ) {
         if (k === 'KeyU') return campaignJournal();
         if (k === 'KeyM' && paused !== 'map') return map();
         if (k === 'KeyJ') return journal();
@@ -1353,6 +1466,7 @@ export async function launch(restore, roadStart = false) {
       if (k === 'KeyE') return place();
       if (['KeyV', 'KeyB', 'KeyF', 'KeyZ', 'Space'].includes(k)) return;
     }
+    if (k === 'KeyO') return community();
     if (k === 'KeyU') return campaignJournal();
     if (k === 'KeyN' && !p.driving && !blueprint && !aiming) {
       autoRun = !autoRun;
@@ -1550,21 +1664,45 @@ export async function launch(restore, roadStart = false) {
                   ? 'Судоверфь'
                   : 'Каскад';
     updateBelt(p, fight.aim);
-    write('district', (!indoor && !p.driving && district(p)) || zone);
+    write(
+      'district',
+      !indoor && distance(p, clearing) < 24 ? clearing.label : (!indoor && !p.driving && district(p)) || zone,
+    );
     const guidance = direction(goal);
     write('objective', blueprint ? plans[blueprint][0] : goal.title + '  ·  ' + dist + ' м');
     write('detail', blueprint ? 'R повернуть · E поставить · Esc отменить' : guidance.detail);
     const timer = p.job === 'supply' && p.freight ? Math.ceil(45 - t + p.dispatched) : 0;
     write(
       'progress',
-      goal.campaign
-        ? campaignProgress(p, t)
-        : timer > 0
-          ? 'Премия +20 марок　·　' + timer + ' с'
-          : p.evacuated
-            ? 'Фарватер открыт　·　Рейсов ' + p.runs
-            : 'Рынок ' + count(p) + '/3　 ·　 U  Вторая волна',
+      goal.local
+        ? 'Сосновый лог　·　O Община'
+        : goal.campaign
+          ? campaignProgress(p, t)
+          : timer > 0
+            ? 'Премия +20 марок　·　' + timer + ' с'
+            : p.evacuated
+              ? 'Фарватер открыт　·　Рейсов ' + p.runs
+              : 'Рынок ' + count(p) + '/3　 ·　 U  Вторая волна',
     );
+    write('hunger', Math.ceil(p.food.hunger));
+    $('hungerGauge').style.width = p.food.hunger + '%';
+    $('hungerLine').classList.toggle('dry', p.food.hunger < 20);
+    const e = p.community.event;
+    const load = burden(p);
+    $('incident').hidden = !e && !load.over;
+    if (e || load.over)
+      write(
+        'incident',
+        (e
+          ? conflicts[e.kind] +
+            '  ·  ' +
+            (t < e.start ? 'через ' : '') +
+            Math.ceil((t < e.start ? e.start : e.end) - t) +
+            ' с\n' +
+            (['raid', 'siege', 'cache'].includes(e.kind) ? e.label + '  ·  ' : '') +
+            'O Община'
+          : '') + (load.over ? '\nПерегруз  ·  ' + Math.ceil(load.kg) + ' / ' + load.cap + ' кг' : ''),
+      );
     write('hydration', Math.ceil(p.thirst));
     $('waterGauge').style.width = p.thirst + '%';
     $('hydrationLine').classList.toggle('dry', p.thirst < 20);
@@ -1572,7 +1710,10 @@ export async function launch(restore, roadStart = false) {
     const minutes = (Math.floor((solar * 1440) / 560) + 1020) % 1440;
     write(
       'clock',
-      String(Math.floor(minutes / 60)).padStart(2, '0') +
+      'День ' +
+        p.community.day +
+        '　' +
+        String(Math.floor(minutes / 60)).padStart(2, '0') +
         '∶' +
         String(minutes % 60).padStart(2, '0') +
         '  /  ' +
@@ -1597,7 +1738,7 @@ export async function launch(restore, roadStart = false) {
       act &&
         (!p.inCar || Math.abs(p.speed) < 0.65) &&
         (!active || act[2] || (!loaded(p) && !onCourse && ships.landing()))
-        ? (blueprint && spot().error ? '' : 'E   ·   ') + act[0]
+        ? (act[3] || (blueprint && spot().error) ? '' : 'E   ·   ') + act[0]
         : '',
     );
     write('hp', Math.ceil(p.hp));
@@ -1609,26 +1750,29 @@ export async function launch(restore, roadStart = false) {
     reticle.hidden = p.driving || !!p.transition || !!p.roll;
     reticle.classList.toggle('water', p.swimming);
     const gun = p.ammo[p.weapon] !== undefined;
-    const cue =
-      reticle.hidden || p.swimming
-        ? ''
-        : fight.blocked
-          ? 'Преграда'
-          : fight.impact
-            ? 'Контакт'
-            : !gun && fight.reachableActor
-              ? fight.reachableActor.civilian
-                ? 'Мирный житель'
-                : 'ЛКМ  ·  Удар'
-              : !gun && fight.focus && !fight.focus.civilian
-                ? 'Подойди ближе'
-                : gun && fight.reloading
-                  ? 'Перезарядка'
-                  : gun && !p.ammo[p.weapon]
-                    ? p.reserve[p.weapon]
-                      ? 'R  ·  Заряди'
-                      : 'Нет патронов  ·  1–5'
-                    : '';
+    const cue = wild.fishing
+      ? 'Рыбалка'
+      : fight.focus?.deer
+        ? fight.focus.name
+        : reticle.hidden || p.swimming
+          ? ''
+          : fight.blocked
+            ? 'Преграда'
+            : fight.impact
+              ? 'Контакт'
+              : !gun && fight.reachableActor
+                ? fight.reachableActor.civilian
+                  ? 'Мирный житель'
+                  : 'ЛКМ  ·  Удар'
+                : !gun && fight.focus && !fight.focus.civilian
+                  ? 'Подойди ближе'
+                  : gun && fight.reloading
+                    ? 'Перезарядка'
+                    : gun && !p.ammo[p.weapon]
+                      ? p.reserve[p.weapon]
+                        ? 'R  ·  Заряди'
+                        : 'Нет патронов  ·  1–5'
+                      : '';
     write('reach', cue);
     $('reach').classList.toggle('friendly', !!fight.reachableActor?.civilian);
     $('reloadBar').hidden = !fight.reloading;
@@ -1769,16 +1913,27 @@ export async function launch(restore, roadStart = false) {
     const thirsty = p.thirst;
     hydrate(p, p.turbines?.['ВЭУ-3'] ? dt * 0.6 : dt);
     campaignTick(p, dt, t);
+    const indoors = !!room || sheltered(p);
+    communityStep(p, t, dt, indoors, tell);
+    const incident = p.community.event;
+    const storm = incident?.kind === 'surge' && t >= incident.start;
+    setSurge(storm ? Math.min(1, (t - incident.start) / 7, (incident.end - t) / 7) : 0);
+    defend(p, t, geo, fight.bots, mates, tell);
     if (thirsty > 20 && p.thirst <= 20) tell('Заканчивается вода · T пить · K очиститель', 5);
     if (t >= refresh) sync();
     if (p.landingGrace > 0) p.landingGrace = Math.max(0, p.landingGrace - dt);
     mouse.tick(dt);
+    const prevSolar = solar;
     solar = (solar + dt * (pressed('KeyY') ? 32 : 0.59)) % 560;
+    if (prevSolar < (560 * 7) / 24 && solar >= (560 * 7) / 24) p.community.day++;
     if (autoWeather && t > switchRain) {
       breeze.rain = !breeze.rain;
       switchRain = t + (breeze.rain ? 32 : 128);
     }
+    const rain = breeze.rain;
+    if (storm || incident?.kind === 'drought') breeze.rain = storm;
     climate(t, dt);
+    breeze.rain = rain;
     p.beam = flash;
     blood = Math.max(0, blood - dt * 1.4);
     const f = autoRun ? 1 : pressed('KeyW', 'ArrowUp') - pressed('KeyS', 'ArrowDown'),
@@ -1799,7 +1954,8 @@ export async function launch(restore, roadStart = false) {
         {
           f,
           h,
-          wet: room ? 0 : breeze.squall.value,
+          encumbrance: burden(p).slow * (p.food.hunger < 10 ? 0.82 : 1),
+          wet: indoors ? 0 : breeze.squall.value,
           aim: aiming && p.ammo[p.weapon] !== undefined,
           run: !fight.swing && (autoRun || pressed('ShiftLeft', 'ShiftRight')),
           melee: !!fight.swing,
@@ -1919,7 +2075,9 @@ export async function launch(restore, roadStart = false) {
       canvas,
     );
     const ammo = p.ammo[p.weapon];
-    fight.tick(t, dt, p, pulse || fire || pressed('KeyV'), aiming, reach);
+    wild.tick(t, dt);
+    fight.fishing = wild.fishing;
+    fight.tick(t, dt, p, !wild.fishing && (pulse || fire || pressed('KeyV')), !wild.fishing && aiming, reach);
     hero(p, t, dt, fight, ships, reach);
     printShadows(cam);
     stones.tick(dt, t);
@@ -1931,6 +2089,7 @@ export async function launch(restore, roadStart = false) {
       land.tick(t, dt, p);
       coast.tick(t, dt, p);
     }
+    clearingTick(p, t);
     const spill = updateMainland(p, t);
     updateWind(p, t, dt);
     updateOutposts(p, t);
@@ -1956,10 +2115,21 @@ export async function launch(restore, roadStart = false) {
     hum(
       p.driving ? p.speed : p.swimming ? p.speed * 0.35 : 0,
       p.driving,
-      breeze.squall.value * (room ? 0.24 : 1),
+      breeze.squall.value * (indoors ? 0.15 : 1),
       p.inCar,
       spill,
     );
+    if (t > nextRadio && !fight.danger && t > until && localGoal() && !p.community.event) {
+      nextRadio = t + 70;
+      const base = home(p);
+      const log = p.community;
+      if (!base) tell('Мира · «Для начала нужен настил. Открой мастерскую клавишей K».', 4);
+      else if (!Object.keys(log.crew).length)
+        tell('Тимур · «Я пойду с тобой за паёк. Загляни в отряд через O».', 4);
+      else if (!log.materials.meal) tell('Семён · «Оставь на складе еду для дежурных. Открой O у дома».', 4);
+      else if (!log.ally) tell('Мира · «Нам нужны союзники. Подойди к рации под навесом».', 4);
+      else if (!log.corridor) tell('Сосновый лог · «Ждём конвой. Проверь сводку общины через O».', 4);
+    }
     if (t > nextRadio && !fight.danger && t > until && !campaignGoal(p) && !p.campaign.done.dam) {
       nextRadio = t + 54;
       if (p.evacuated) tell('Дежурный · «Пришёл сигнал с плотины. Проверь канал U»', 4);
@@ -2017,7 +2187,8 @@ export async function launch(restore, roadStart = false) {
   if (nativeMouse && !paused) mouse.enable();
   $('home').hidden = true;
   $('voyage').hidden = false;
-  if (saved) tell('Поход продолжен · J рынок · U посты', 3);
+  if (saved) tell('Поход продолжен · O община · J рынок · U посты', 3);
+  else if (roadStart === 'camp') tell('K · Поставь фундамент. У костра ждут трое выживших · O отряд', 7);
   else if (roadStart) tell('Вера · «Нужны пять досок. Перед щитом направо, потом прямо по шоссе».', 7);
   else tell('Лида  ·  «Я на плоту! Забери меня, на рынке раненые».', 6);
   old = performance.now();

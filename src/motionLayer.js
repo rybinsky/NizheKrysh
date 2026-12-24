@@ -62,8 +62,10 @@ export function motionLayer(j, body, local) {
     // Preserve the moving base pose under takeoff and recovery. Fading a
     // landing into the slow clip and then switching to sprint pops the knee.
     const running = smoothstep(p.speed, 2.25, 4.7);
-    if (running && !p.roll && !p.crouch)
-      sample(run, runPhase(phase, p.speed) * (run.length - 1), running * 0.94, arms);
+    // Fade a running stride as the knees bend. The crouch button changes
+    // immediately, while the capsule and the pelvis are still descending.
+    if (running && !p.roll)
+      sample(run, runPhase(phase, p.speed) * (run.length - 1), running * 0.94 * (1 - (p.duck || 0)), arms);
     if (p.roll) {
       const u = p.roll.u;
       sample(curves.roll, 120 * u, smoothstep(u, 0, 0.115) * (1 - smoothstep(u, 0.8, 1)));

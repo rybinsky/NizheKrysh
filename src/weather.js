@@ -14,7 +14,8 @@ export function climate(t, dt) {
   w.squall.value += ((w.rain ? 1 : 0) - w.squall.value) * (1 - Math.exp(-dt * 0.46));
   w.gust.value = 0.81 + 0.35 * Math.sin(t * 1.17) + 0.21 * Math.sin(0.62 * t + 1.33) + 1.9 * w.squall.value;
 }
-export function foliageMotion(material) {
+export function foliageMotion(material, flex = 1) {
+  material.customProgramCacheKey = () => 'wind:' + flex + ':' + material.vertexColors;
   material.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { clockWind: breeze.time, gust: breeze.gust });
     sh.vertexShader =
@@ -28,13 +29,26 @@ export function foliageMotion(material) {
  seed=dot(instanceMatrix[3].xz,vec2(.22,.079));
  #endif
  float phase=clockWind*1.93+seed;
+ float flex=gust*${flex.toFixed(3)};
  float bend=uv.y*uv.y*(.022+.019*sin(phase)+.011*sin(phase*1.63+uv.y*2.));
  float leaf=sin(uv.x*36.+uv.y*14.+phase*4.)*sin(uv.x*8.+phase*2.3)*.0048;
- transformed.x+=(bend+leaf*uv.y)*gust;
- transformed.y+=leaf*gust*uv.y*.38;
- transformed.z+=bend*gust*.44;
+ transformed.x+=(bend+leaf*uv.y)*flex;
+ transformed.y+=leaf*flex*uv.y*.38;
+ transformed.z+=bend*flex*.44;
  `,
       );
+    // Thin meadow leaves transmit light. Bias both sides toward the sky
+    // to stop backlit clusters turning black at low sun angles.
+    if (material.vertexColors) {
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <normal_fragment_begin>',
+        `
+        #include <normal_fragment_begin>
+        normal=normalize(normal*.35+mat3(viewMatrix)*vec3(0.,.78,0.));
+      `,
+      );
+      return;
+    }
     sh.fragmentShader = sh.fragmentShader.replace(
       '#include <map_fragment>',
       `
@@ -135,7 +149,10 @@ export function environment(scene, trees, plots = []) {
     rz: d * 0.5 + 0.18,
     top: base + 3.2 * floors + 0.12,
   }));
+  let houseRoofs = [];
   function sheltered(x, y, z) {
+    for (const r of houseRoofs)
+      if (y < r.y + 0.4 && Math.abs(x - r.x) < 2.12 && Math.abs(z - r.z) < 2.12) return true;
     for (const r of roofs) if (y < r.top && Math.abs(x - r.x) < r.rx && Math.abs(z - r.z) < r.rz) return true;
     return false;
   }
@@ -212,6 +229,9 @@ export function environment(scene, trees, plots = []) {
   const rings = Array.from({ length: circles.count }, () => ({ x: 0, z: 0, age: 1 }));
   let nextRing = 0;
   return (t, dt, b) => {
+    houseRoofs = (b.builds || []).filter(
+      (r) => r.type === 'roof' && Math.abs(r.x - b.x) < 32 && Math.abs(r.z - b.z) < 32,
+    );
     fly(t, dt, b);
     const gust = breeze.gust.value,
       wet = breeze.squall.value;

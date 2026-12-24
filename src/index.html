@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Ниже крыш • Вторая волна</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Ниже крыш • Сосновый лог</title>
 <style>/*CSS*/</style></head>
 <body>
 <canvas id="world"></canvas>
@@ -20,17 +20,18 @@
  <div class="veil"></div>
  <header><svg width="44" height="32" viewBox="0 0 44 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 17 22 3l20 14M2 21q5 -4 10 0t10 0t10 0t10 0M2 27q5 -4 10 0t10 0t10 0t10 0"/></svg> Каскадское водохранилище</header>
  <div class="title">
- <div class="sub">Выживание　 /　 Вторая волна</div><h1>Ниже<br>крыш</h1>
- <p>За плотиной снова дрожит земля. Спаси 23 жителей рынка и реши, какой канал открыть. Выбери, откуда начать.</p>
- <div class="modes"><button class="primary" id="continue" hidden>Продолжить</button><button class="primary" id="overland">По шоссе · Лесопилка</button><button id="survive">По воде · Спасти Лиду</button><button id="help">Управление</button></div>
+ <div class="sub">Каскад　 /　 Сосновый лог</div><h1>Ниже<br>крыш</h1>
+ <p>Скоро вторая волна. Собери отряд, построй дом и удержи шоссе. На другом берегу ждут спасения 23 человека.</p>
+ <div class="modes"><button class="primary" id="continue" hidden>Продолжить</button><button class="primary" id="settle">Основать общину</button><button id="overland">По шоссе · Лесопилка</button><button id="survive">По воде · Спасти Лиду</button><button id="help">Управление</button></div>
  <div class="legacy"><button id="start">История «Первый звонок»</button><button id="checkpoint">С этапа «К станции»</button></div>
  </div>
- <footer>Каскад　 /　 0.8</footer>
+ <footer>Каскад　 /　 0.9</footer>
 </div>
 <div id="voyage" hidden>
  <div id="blood"></div><div id="mission"><small id="district"></small><strong id="objective"></strong><div id="detail"></div><div id="progress"></div></div>
  <div id="status"></div><div id="clock"></div><div id="bearing"></div><div id="alarm"></div>
- <nav id="quick">
+ <div id="incident" hidden></div><nav id="quick">
+ <button id="showCommunity" title="Община, питание и отряд (O)" aria-label="Община"><svg viewBox="0 0 24 24"><path d="M2 11L12 3L22 11M5 9V21H19V9M10 21V14H14V21"/></svg><span>Община</span><kbd>O</kbd></button>
  <button id="showJournal" title="План эвакуации (J)" aria-label="Журнал"><svg viewBox="0 0 24 24"><path d="M6 3H20V21H6Z M3 7H8 M3 12H8 M3 17H8 M11 8H17 M11 12H17"/></svg><span>Журнал</span><kbd>J</kbd></button>
  <button id="showCampaign" title="Вторая волна (U)" aria-label="Вторая волна"><svg viewBox="0 0 24 24"><path d="M12 8v13M9 21h6M8 15a6 6 0 0 1 0-10m8 0a6 6 0 0 1 0 10M5 18a10 10 0 0 1 0-16m14 0a10 10 0 0 1 0 16"/></svg><span>Посты</span><kbd>U</kbd></button>
  <button id="showCamp" title="Рецепты и стройка (K)" aria-label="Мастерская"><svg viewBox="0 0 24 24"><path d="M3 20L13 10 M11 5L15 2L22 9L18 13Z M3 4L8 9 M13 14L20 21"/></svg><span>Создать</span><kbd>K</kbd></button>
@@ -39,12 +40,15 @@
  <button id="showPause" title="Пауза (P)" aria-label="Пауза"><svg viewBox="0 0 24 24"><path d="M8 4V20 M16 4V20" stroke-width="3"/></svg><span>Пауза</span><kbd>P</kbd></button>
  <span class="cursorKey">Удерживай ⌥ Alt для курсора</span></nav>
  <div id="contacts"></div><div id="direction" hidden></div><div id="aim"><i></i><i></i><i></i><i></i><b></b></div><div id="target"></div><canvas id="locator" width="340" height="340"></canvas>
- <div id="condition"><div><svg viewBox="0 0 20 20"><path d="M7 2H13V7H18V13H13V18H7V13H2V7H7Z"/></svg><span><b id="health"></b></span><output id="hp"></output></div><div><svg viewBox="0 0 20 20"><path d="M10 1H16L11 8H17L6 20 9 12H4Z"/></svg><span><b id="power"></b></span><output id="energy"></output></div><div id="hydrationLine"><svg viewBox="0 0 20 20"><path d="M10 1 Q16 9 16 12 A6 6 0 0 1 4 12 Q4 9 10 1Z"/></svg><span><b id="waterGauge"></b></span><output id="hydration"></output></div></div>
+ <div id="condition"><div><svg viewBox="0 0 20 20"><path d="M7 2H13V7H18V13H13V18H7V13H2V7H7Z"/></svg><span><b id="health"></b></span><output id="hp"></output></div><div><svg viewBox="0 0 20 20"><path d="M10 1H16L11 8H17L6 20 9 12H4Z"/></svg><span><b id="power"></b></span><output id="energy"></output></div><div id="hydrationLine"><svg viewBox="0 0 20 20"><path d="M10 1 Q16 9 16 12 A6 6 0 0 1 4 12 Q4 9 10 1Z"/></svg><span><b id="waterGauge"></b></span><output id="hydration"></output></div><div id="hungerLine"><svg viewBox="0 0 20 20"><path d="M3 1h1v5h1V1h1v5h1V1h1v7L6.6 10V19h-2V10L3 8ZM16 1v18h-2v-7h-2C12 5 13 1 16 1Z"/></svg><span><b id="hungerGauge"></b></span><output id="hunger"></output></div></div>
  <div id="damage"></div><div id="reach"></div><div id="reloadBar" hidden><b></b></div>
  <div id="strip"><nav id="belt" aria-label="Быстрая смена оружия"></nav><div class="swap">1–5  /  колесо　 сменить оружие</div></div>
  <div id="action"></div><div id="hintline"></div><div id="supplies"><small id="loadout"></small><strong id="weapon"></strong><div id="rounds"></div><div id="wear" hidden><b></b></div><div id="satchel"></div></div>
 </div>
 <div id="dialog" hidden></div>
+<img hidden id="leaves_diff" alt="" src="@leaves_diff">
+<img hidden id="leaves_nor_gl" alt="" src="@leaves_nor_gl">
+<img hidden id="leaves_rough" alt="" src="@leaves_rough">
 <img hidden id="horizon" alt="" src="@horizon">
 <img hidden id="facade" alt="" src="@facade">
 <img hidden id="cabin" src="@cabin" alt="">

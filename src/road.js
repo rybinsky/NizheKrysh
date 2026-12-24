@@ -61,7 +61,7 @@ export function canDrive(c, geo, people) {
     }
   }
   for (const a of people) {
-    if (a.hp <= 0 || Math.abs(a.y - c.y) > 1.9 || distance(a, c) > 3) continue;
+    if (a.aboard || a.hp <= 0 || Math.abs(a.y - c.y) > 1.9 || distance(a, c) > 3) continue;
     const dx = a.x - c.x,
       dz = a.z - c.z;
     if (Math.abs(dx * co + dz * s) < 1.34 && Math.abs(dx * s - dz * co) < 2.52) return false;
@@ -131,7 +131,7 @@ export function exitSpot(c, geo, crowd) {
     const x = c.x + d * Math.sin(c.yaw) + w * Math.cos(c.yaw),
       z = c.z - d * Math.cos(c.yaw) + w * Math.sin(c.yaw);
     if (!geo.clear(x, c.y, z, 0.37) || Math.abs(geo.floor(x, z, c.y + 0.06, 0.04) - c.y) > 0.07) continue;
-    if (crowd.some((a) => a.hp > 0 && distance(a, { x, z }) < 0.81)) continue;
+    if (crowd.some((a) => !a.aboard && a.hp > 0 && distance(a, { x, z }) < 0.81)) continue;
     if (
       geo.ray(
         { x: c.x, y: c.y + 0.88, z: c.z },

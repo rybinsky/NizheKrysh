@@ -1,0 +1,104 @@
+#dialog article.commons {
+  width: min(810px, 94vw);
+  padding: 26px 34px;
+  background: linear-gradient(151deg, #183638f7, #09191ff7 78%);
+  border-top: 3px solid #e4b575;
+}
+#dialog .commons h2 {
+  font-family: Georgia, serif;
+  font-size: 38px;
+}
+#dialog .commons .cStats {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: #a2dfd2;
+}
+#dialog .commons .ctabs {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0;
+  overflow: auto;
+  border-bottom: 1px solid #f5faf51c;
+}
+#dialog .commons .ctabs button {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: #aeccc9;
+  padding: 9px 10px;
+}
+#dialog .commons .ctabs button:hover {
+  background: #eeffeb0f;
+}
+#dialog .commons .ctabs button[aria-pressed='true'] {
+  color: #ffce88;
+  box-shadow: inset 0 -3px #ffce88;
+}
+#dialog .commons p.noted {
+  color: #ffce88;
+}
+#dialog .commands {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 17px 50px;
+}
+#dialog .marketLine span em {
+  display: block;
+  color: #9bbdb9;
+  font-size: 12px;
+  font-style: normal;
+  margin-top: 3px;
+}
+#condition #hungerGauge {
+  background: linear-gradient(90deg, #dd9745, #ffdb86);
+}
+#hungerLine svg {
+  fill: #ffd293;
+}
+#condition #hungerLine.dry #hungerGauge {
+  background: #ef634b;
+}
+#incident {
+  position: absolute;
+  top: 24%;
+  right: 2.6%;
+  text-align: right;
+  padding: 10px 14px;
+  color: #e8f4ef;
+  line-height: 1.5;
+  background: linear-gradient(90deg, #0a181b77, #102727e8);
+  border-right: 3px solid #ecaa5f;
+  font-weight: 600;
+  font-size: 13px;
+  max-width: 26vw;
+  white-space: pre-line;
+}
+#voyage.aiming #incident {
+  opacity: 0.45;
+}
+#quick #showCommunity span {
+  display: inline-flex !important;
+  color: #ffda9b;
+}
+@media (max-width: 950px) {
+  #quick #showCommunity span {
+    display: none !important;
+  }
+}
+@media (max-height: 680px) {
+  #condition div {
+    margin-top: 3px;
+  }
+  #dialog article.commons {
+    padding: 16px 22px;
+  }
+}
+#locator {
+  bottom: calc(4% + 106px);
+}
+
+@media (max-height: 680px) {
+  #locator {
+    bottom: calc(4% + 87px);
+  }
+}

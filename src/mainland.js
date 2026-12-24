@@ -48,6 +48,14 @@ function terrainMap(trees) {
         c.fillRect(x + 1.58 * i, z + 1, 1.03, d - random() * 5 - 1);
       }
     }
+    // Trampled path between the table, the cooking fire and the building plot.
+    for (let i = 0; i <= 44; i++) {
+      const q = i / 44;
+      stain(38 - Math.sin(q * Math.PI) * 0.9, 136 + 16 * q, 1.35, '#aa825860');
+      stain(37 - q * 3, 137 + 3 * q, 1.1, '#79604483');
+    }
+    stain(34, 140, 2.4, '#251608da');
+    stain(38, 135, 4.7, '#282117b7');
     for (const [x, z] of trees) {
       stain(x, z, 4.8, '#182a1292');
       stain(x, z, 1.9, '#15180dd5');
@@ -169,14 +177,117 @@ function woodland(geo) {
       if ((patch < -0.25 && random() < 0.84) || !geo.clear(x, level, z, 0.65)) continue;
       const h = 5.2 + random() * 6.6 + Math.max(0, patch) * 1.8;
       const w = h * 0.029;
-      trees.push([x, z, h, random() * Math.PI, random()]);
+      const seed = [x, z, h, random() * Math.PI, random()];
+      if (Math.hypot(x - 38, z - 147) < 14) continue;
+      trees.push(seed);
       geo.add({ x, z, w, d: w, bottom: level, top: level + h * 0.59 });
     }
   }
   return trees;
 }
 
+// A single alpha-tested spray per species. The spine starts at the bottom
+// of the texture, where the wind offset is zero. Each shoot has its own
+// offshoots so both sunlight and gaps survive the mip chain.
+function needleSpray(random) {
+  return canvas(384, 512, (c, w, h) => {
+    c.lineCap = 'round';
+    function line(x, z, u, v, r, color) {
+      c.beginPath();
+      c.moveTo(x, z);
+      c.lineTo(u, v);
+      c.strokeStyle = color;
+      c.lineWidth = r;
+      c.stroke();
+    }
+    line(w / 2, h, w / 2, 12, 7, '#534939');
+    for (let i = 0; i < 78; i++) {
+      const t = i / 79,
+        side = i % 2 ? 1 : -1,
+        dx = side * (47 + 97 * (1 - t)) * (0.64 + random() * 0.43),
+        dz = -(60 + 90 * random()) * (1 - t * 0.7);
+      const z = 502 - t * 431;
+      line(192, z, 192 + dx, z + dz, 4, '#564e32');
+      for (let j = 0; j < 14; j++) {
+        const x = 192 + (dx * j) / 14,
+          y = z + (dz * j) / 14;
+        const ax = x + side * (10 + random() * 25),
+          ay = y - 20 + random() * 40;
+        line(x, y, ax, ay, 7, '#586947');
+        for (let k = 0; k < 7; k++) {
+          const n = k / 7,
+            b = x + (ax - x) * n,
+            f = y + (ay - y) * n;
+          line(
+            b,
+            f,
+            b + side * (7 + random() * 20),
+            f - 18 + random() * 28,
+            2.3 + random() * 2,
+            ['#849257', '#66814c', '#465a3e', '#8a9867', '#9ead78'][Math.floor(random() * 5)],
+          );
+        }
+      }
+    }
+  });
+}
+
+function conifers() {
+  const random = noise(3955);
+  const material = foliageMotion(
+    new T.MeshStandardMaterial({
+      map: needleSpray(random),
+      alphaTest: 0.37,
+      side: T.DoubleSide,
+      roughness: 0.94,
+    }),
+    0.27,
+  );
+  const pos = [],
+    uv = [],
+    index = [];
+  for (let i = 0; i < 98; i++) {
+    const k = i / 98,
+      h = 0.19 + 0.78 * k + random() * 0.035,
+      angle = i * 2.4 + random() * 0.51,
+      dx = Math.cos(angle),
+      dz = Math.sin(angle);
+    const length = (0.258 - 0.221 * k) * (0.82 + random() * 0.38),
+      width = length * 0.52;
+    const droop = 0.33 + random() * 0.42;
+    const start = pos.length / 3;
+    for (let j = 0; j < 3; j++) {
+      const u = j / 2,
+        span = width * (j === 0 ? 0.37 : j === 1 ? 1 : 0.66);
+      const y = h + length * (0.39 * u * k - droop * Math.sin(u * 1.81) + 0.19 * u * u * u);
+      for (const side of [-1, 1]) {
+        pos.push(
+          dx * u * length + dz * span * side,
+          y + side * 0.44 * span,
+          dz * u * length - dx * span * side,
+        );
+        uv.push(side === 1 ? 1 : 0, u);
+      }
+      if (j) {
+        const a = start + j * 2;
+        index.push(a - 2, a - 1, a, a, a - 1, a + 1);
+      }
+    }
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return (n) => new T.InstancedMesh(g, material, n);
+}
+
 function forest(root, trees, zone) {
+  const pines = conifers();
+  const rock = new T.DodecahedronGeometry(1, 0),
+    shale = surface(1, 0x908377, 0.98, 0.01, 0.04);
+  const color = new T.Color();
+  const fir = ([x, z, , , tint]) => tint < 0.225 || (Math.hypot(x - 38, z - 147) < 36 && tint < 0.62);
   const crown = new T.PlaneGeometry(1, 1, 2, 4),
     leaves = foliageMotion(
       new T.MeshStandardMaterial({
@@ -198,28 +309,59 @@ function forest(root, trees, zone) {
   const obj = new T.Object3D();
   const palette = [0xa6c777, 0xeace9f, 0xc58763, 0x789666, 0xdba446].map((x) => new T.Color(x));
   for (const list of clusters.values()) {
-    const canopies = new T.InstancedMesh(crown, leaves, list.length * 3);
+    const count = list.filter(fir).length;
+    const evergreens = pines(count),
+      stones = new T.InstancedMesh(rock, shale, list.length * 3);
+    const canopies = new T.InstancedMesh(crown, leaves, (list.length - count) * 3);
+    let nextPine = 0,
+      nextLeaf = 0;
     const trunks = new T.InstancedMesh(bark, wood, list.length);
     const g = group(root);
-    g.add(canopies, trunks);
+    g.add(trunks, stones);
+    if (count) g.add(evergreens);
+    if (list.length > count) g.add(canopies);
+    evergreens.receiveShadow = evergreens.castShadow = stones.receiveShadow = true;
     canopies.receiveShadow = canopies.castShadow = trunks.castShadow = trunks.receiveShadow = true;
     for (const [i, [x, z, h, a, tint]] of list.entries()) {
-      obj.position.set(x, level + h * 0.26, z);
-      obj.scale.set(h * 0.016, h * 0.52, h * 0.016);
+      for (let k = 0; k < 3; k++) {
+        const b = a + k * 2.4,
+          r = 0.094 + 0.16 * tint + 0.043 * k;
+        obj.position.set(
+          x + Math.cos(b) * (0.3 + k * 0.16),
+          level + 0.007,
+          z + Math.sin(b) * (0.3 + k * 0.16),
+        );
+        obj.rotation.set(0.2 * Math.cos(x), b, 0.22 * Math.sin(z));
+        obj.scale.set(1.16 * r, r * 0.38, r * 0.83);
+        obj.updateMatrix();
+        stones.setMatrixAt(i * 3 + k, obj.matrix);
+      }
+      const evergreen = fir(list[i]),
+        trunkHeight = evergreen ? 0.957 : 0.52;
+      obj.position.set(x, level + h * trunkHeight * 0.5, z);
+      obj.scale.set(h * 0.016, h * trunkHeight, h * 0.016);
       obj.rotation.set(0, a, 0);
       obj.updateMatrix();
       trunks.setMatrixAt(i, obj.matrix);
+      if (evergreen) {
+        obj.position.y = level;
+        obj.scale.set(h, h, h);
+        obj.updateMatrix();
+        evergreens.setMatrixAt(nextPine, obj.matrix);
+        evergreens.setColorAt(nextPine++, color.setRGB(0.68 + 0.29 * tint, 0.87, 0.81 + 0.24 * Math.cos(z)));
+        continue;
+      }
       obj.position.y = level + h * 0.49;
       obj.scale.set(h * (0.57 + tint * 0.18), h, h * 0.31);
       for (let k = 0; k < 3; k++) {
         obj.rotation.y = a + (k * Math.PI) / 3;
         obj.updateMatrix();
-        canopies.setMatrixAt(i * 3 + k, obj.matrix);
-        canopies.setColorAt(i * 3 + k, palette[Math.floor(tint * palette.length)]);
+        canopies.setMatrixAt(nextLeaf, obj.matrix);
+        canopies.setColorAt(nextLeaf++, palette[Math.floor(((tint - 0.225) / 0.775) * palette.length)]);
       }
     }
-    canopies.computeBoundingSphere();
-    const { center, radius } = canopies.boundingSphere;
+    trunks.computeBoundingSphere();
+    const { center, radius } = trunks.boundingSphere;
     zone(g, center.x, center.z, 345 + radius);
   }
 }
@@ -227,38 +369,66 @@ function forest(root, trees, zone) {
 // Only the neighbouring grass cells are populated. Cells are seeded by
 // their coordinates and recycled in a fixed pool as the camera travels.
 function undergrowth(root, geo) {
-  const blades = grassTuft(noise(4351));
+  const blades = [grassTuft(noise(4351)), grassTuft(noise(3127), true)];
   const mat = foliageMotion(
     new T.MeshStandardMaterial({ side: T.DoubleSide, vertexColors: true, roughness: 0.95 }),
   );
-  const obj = new T.Object3D();
+  const obj = new T.Object3D(),
+    color = new T.Color();
   const size = 46,
     used = new Map(),
     spare = [];
-  let lx, lz;
+  const nearCell = (builds, i, j) =>
+    builds.filter(
+      (b) =>
+        Math.abs(b.x - (i + 0.5) * size) <= size / 2 + 3 && Math.abs(b.z - (j + 0.5) * size) <= size / 2 + 3,
+    );
+  let lx,
+    lz,
+    lastCount = -1,
+    lastBuild;
   function place(i, j) {
     const random = noise((i + 66) * 51701 + (j + 23) * 1237);
-    const batch = spare.pop() || new T.InstancedMesh(blades, mat, 620);
+    const batch = spare.pop() || new T.InstancedMesh(blades[0], mat, 810);
+    batch.geometry = blades[(i + 2 * j) % 4 === 0 ? 1 : 0];
     if (!batch.parent) root.add(batch);
     batch.count = 0;
-    for (let k = 0; k < 620; k++) {
+    for (let k = 0; k < 810; k++) {
       const x = (i + random()) * size,
         z = (j + random()) * size;
-      if (onRoad(x, z, 5.74) || geo.floor(x, z, level + 0.02, 0) !== level || !geo.clear(x, level, z, 0.08))
-        continue;
+      // Draw before any rejection so clearing a foundation leaves its neighbours unchanged.
+      const scale = 0.54 + random() * 0.87,
+        angle = random() * Math.PI * 2;
       if (
         (z < 116 && Math.abs(x) < 110) ||
         sites.some(([u, v]) => Math.abs(x - u) < 26 && Math.abs(z - v) < 29)
       )
         continue;
-      const scale = 0.46 + random() * 0.95;
-      obj.position.set(x, level, z);
-      obj.scale.set(scale, scale, scale);
-      obj.rotation.y = random() * Math.PI * 2;
+      const r = Math.min(
+        Math.hypot(x - 38, z - 147) - 3.8,
+        Math.hypot(x - 34, z - 140) - 1.6,
+        Math.max(Math.abs(x - 38) - 4.3, Math.abs(z - 135) - 2.8),
+        Math.max(Math.abs(x - 38) - 0.67, Math.abs(z - 141) - 4),
+      );
+      if (
+        r <= 0 ||
+        onRoad(x, z, 5.94) ||
+        geo.floor(x, z, level + 0.02, 0) !== level ||
+        !geo.clear(x, level, z, 0.22)
+      )
+        continue;
+      const patch = Math.sin(x * 0.65 + z * 0.35) + Math.cos(z * 0.61 - x * 0.27);
+      const height = scale * (0.91 + 0.21 * patch) * Math.min(1, r * 0.59);
+      const dry = 0.5 + 0.31 * Math.sin(z * 0.37 + x * 0.5) + 0.19 * Math.sin(angle);
+      obj.position.set(x, level - 0.005, z);
+      obj.scale.set(scale, height, scale);
+      obj.rotation.y = angle;
       obj.updateMatrix();
+      batch.setColorAt(batch.count, color.setRGB(0.43 + dry * 0.66, 0.58 + dry * 0.26, 0.38 + dry * 0.29));
       batch.setMatrixAt(batch.count++, obj.matrix);
     }
     batch.instanceMatrix.needsUpdate = true;
+    if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
     batch.computeBoundingSphere();
     batch.visible = !!batch.count;
     batch.receiveShadow = true;
@@ -267,11 +437,20 @@ function undergrowth(root, geo) {
   return (p) => {
     const x = Math.floor(p.x / size),
       z = Math.floor(p.z / size);
-    if (x === lx && z === lz) return;
+    const builds = p.builds || [],
+      changed = lastCount !== builds.length || lastBuild !== builds.at(-1);
+    if (x === lx && z === lz && !changed) return;
     lx = x;
     lz = z;
+    lastCount = builds.length;
+    lastBuild = builds.at(-1);
     for (const [id, cell] of used) {
-      if (Math.abs(cell.i - x) <= 1 && Math.abs(cell.j - z) <= 1) continue;
+      if (Math.abs(cell.i - x) <= 1 && Math.abs(cell.j - z) <= 1) {
+        if (!changed) continue;
+        // Replacement of a wall never moves grass in neighbouring tiles.
+        const nearby = nearCell(builds, cell.i, cell.j);
+        if (nearby.length === cell.builds.length && nearby.every((b, i) => b === cell.builds[i])) continue;
+      }
       cell.batch.visible = false;
       spare.push(cell.batch);
       used.delete(id);
@@ -288,7 +467,8 @@ function undergrowth(root, geo) {
           )
         )
           continue;
-        used.set(id, { i, j, batch: place(i, j) });
+        const nearby = nearCell(builds, i, j);
+        used.set(id, { i, j, batch: place(i, j), builds: nearby });
       }
   };
 }

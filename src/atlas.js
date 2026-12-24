@@ -1,3 +1,4 @@
+import { home, clearing, postOwner } from './community.js';
 import { turbines } from './windfarm.js';
 import { plots, shop, radio } from './expedition.js';
 import { distance } from './route.js';
@@ -263,7 +264,13 @@ export function worldMap(c, { p, land, fleet, target, roadPath }) {
   title('С  ↑', 0, -722);
   title('К А С К А Д', -495, -535, '#8fbaba', 14);
   title('Ю Ж Н Ы Й   К Р А Й', -475, 722, '#92bab6', 13);
-  title('Нижний рынок', 0, 160);
+  title('Нижний рынок', -50, 117);
+  mark(clearing, '#ffd079', 5);
+  title('Сосновый лог', 66, 198, '#ffdc9f', 14);
+  const house = p.community && home(p);
+  if (house) title('Дом', house.x, house.z - 33, '#aeeddf', 13);
+  if (p.community?.event?.kind === 'siege' || p.community?.event?.kind === 'raid')
+    mark(p.community.event, '#f25d48', 12);
   for (const q of turbines) {
     const col = p.turbines?.[q.id] ? '#68efbe' : '#9bd7f0';
     for (let i = 0; i < 3; i++) {
@@ -282,7 +289,17 @@ export function worldMap(c, { p, land, fleet, target, roadPath }) {
   for (const s of sites) {
     const done = p.campaign.done[s.id];
     const col =
-      s.id === target.id ? '#ffbf62' : done ? '#83ebbd' : prerequisite(p, s) ? '#b1c3bf' : '#fff7e6';
+      s.id === target.id
+        ? '#ffbf62'
+        : postOwner(p, s.id) === 'ash'
+          ? '#ff7960'
+          : postOwner(p, s.id) === 'works'
+            ? '#83bddf'
+            : done
+              ? '#83ebbd'
+              : prerequisite(p, s)
+                ? '#b1c3bf'
+                : '#fff7e6';
     mark(s, col, 6);
     title((done ? '✓  ' : '') + s.label, s.x, s.z + 54, col);
   }

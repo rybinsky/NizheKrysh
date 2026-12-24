@@ -56,6 +56,7 @@ export const atStation = (p) =>
     : undefined;
 export function markSite(p, id) {
   if (loaded(p) || (id && !station[id])) return false;
+  if (p.community) p.community.route = null;
   p.campaign.active = id;
   p.trackRoad = false;
   return true;
@@ -208,9 +209,10 @@ export function postSupply(p, s) {
     delay: full ? 120 : 180,
   };
 }
+export const blockaded = (p, id) => p.community?.control[id] === 'ash';
 export function resupply(p, s, t) {
   const c = p.campaign;
-  if (atStation(p) !== s || !c.done[s.id] || c.nextStock[s.id] > t) return false;
+  if (blockaded(p, s.id) || atStation(p) !== s || !c.done[s.id] || c.nextStock[s.id] > t) return false;
   const { clinic, stores, delay } = postSupply(p, s);
   if (clinic) {
     p.flask = 1;
@@ -230,8 +232,8 @@ export function resupply(p, s, t) {
 // pickup so that new allies, training and reloading cannot reroll the job.
 export function offer(p, s, destinationId) {
   const c = p.campaign;
-  if (!c.done[s.id] || c.delivery) return null;
-  const others = sites.filter((a) => c.done[a.id] && a !== s);
+  if (blockaded(p, s.id) || !c.done[s.id] || c.delivery) return null;
+  const others = sites.filter((a) => c.done[a.id] && a !== s && !blockaded(p, a.id));
   if (!others.length) return null;
   const dest = destinationId
     ? others.find((q) => q.id === destinationId)
@@ -254,7 +256,7 @@ export function dispatch(p, s, t, destinationId) {
 export function deliver(p, s, t) {
   const c = p.campaign,
     job = c.delivery;
-  if (!job || job.to !== s.id || atStation(p) !== s) return 0;
+  if (blockaded(p, s.id) || !job || job.to !== s.id || atStation(p) !== s) return 0;
   const reward = job.fee + (t <= job.due ? 35 : 0);
   p.marks += reward;
   c.runs++;

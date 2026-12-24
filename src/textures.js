@@ -1,6 +1,19 @@
 import * as T from 'three';
 import { canvas, group, put, mesh, rod, v } from './model.js';
-const keys = ['locals', 'crew', 'field', 'horizon', 'facade', 'birch', 'surfaces', 'interior', 'cabin'];
+const keys = [
+  'leaves_diff',
+  'leaves_nor_gl',
+  'leaves_rough',
+  'locals',
+  'crew',
+  'field',
+  'horizon',
+  'facade',
+  'birch',
+  'surfaces',
+  'interior',
+  'cabin',
+];
 export function decoded() {
   return Promise.all(keys.map((key) => document.getElementById(key).decode()));
 }

@@ -1,3 +1,4 @@
+import { communityPanels, shopLines } from './communityPanels.js';
 import { campaignPanels } from './campaignPanels.js';
 import { completed, markSite } from './campaign.js';
 import { loaded, select, complete, count, jobTitle } from './dispatch.js';
@@ -31,6 +32,8 @@ export function ledger({
   remove,
   closest,
   atTrade,
+  mates,
+  fight,
 }) {
   function row(parent, i, name, desc, tag, fn, active = false, done = false) {
     const a = document.createElement('button');
@@ -88,7 +91,7 @@ export function ledger({
                 : ' Выбери вызов, чтобы сменить маршрут.'),
       buttons,
     );
-    const regional = !!p.campaign.active;
+    const regional = !!p.campaign.active || !!p.community.route;
     row(
       q,
       '↗',
@@ -96,7 +99,7 @@ export function ledger({
       'Три района, навыки и выбор судьбы плотины. Можно отправиться уже сейчас.',
       completed(p) + ' из 9',
       campaignJournal,
-      regional,
+      !!p.campaign.active,
     );
     const list = [
       [
@@ -165,10 +168,11 @@ export function ledger({
         p.coil || loaded(p)
           ? null
           : () => {
-              p.campaign.active = null;
-              p.trackRoad = !p.trackRoad;
+              const next = !p.trackRoad;
+              markSite(p, null);
+              p.trackRoad = next;
               ships.cancelRoute();
-              commit(p.trackRoad ? 'На юг к машине · Оттуда на запад' : 'Курс восстановлен');
+              commit(p.trackRoad ? 'Машина за рынком · Блокпост к западу' : 'Курс восстановлен');
             },
         p.trackRoad,
         p.coil,
@@ -200,12 +204,12 @@ export function ledger({
         (p.driving ? ' Для строительства сойди на берег.' : ' Выбери постройку и найди ровное место.'),
       [
         ['В игру', resume, true],
-        ['Журнал · J', journal],
+        ['Община · O', () => community()],
         ['Карта · M', map],
         ['Рюкзак · I', inventory],
       ],
     );
-    if (b && b.type !== 'bench') {
+    if (b && ['tent', 'still'].includes(b.type)) {
       const delay = Math.ceil((b.ready || 0) - time());
       row(
         q,
@@ -283,26 +287,25 @@ export function ledger({
         ['Мастерская · K', () => workshop()],
       ],
     );
-    for (const k of [...types, 'drink']) {
-      const [label, cost] = goods[k] || ['Наполнить флягу', 5];
-      const line = document.createElement('div');
-      line.className = 'marketLine';
-      q.append(line);
-      line.innerHTML = '<span>' + label + (goods[k] ? '　× ' + p.stock[k] : '') + '</span>';
-      for (const buy of goods[k] ? [false, true] : [true]) {
-        const a = document.createElement('button');
-        a.textContent = buy ? 'Купить · ' + cost : 'Продать · ' + Math.floor(cost * 0.5);
-        a.disabled = buy ? p.marks < cost || (k === 'drink' && !!p.flask) : !p.stock[k];
-        a.onclick = () => {
-          if (trade(p, k, buy)) {
-            tone(410, 0.1);
-            save();
-            trading();
+    shopLines(q, p, 'market', () => {
+      save();
+      trading();
+    });
+    row(
+      q,
+      '+',
+      'Наполнить флягу',
+      'Запас воды в дорогу',
+      p.flask ? 'Полная' : '5 марок',
+      !p.flask && p.marks >= 5
+        ? () => {
+            if (trade(p, 'drink')) {
+              save();
+              trading();
+            }
           }
-        };
-        line.append(a);
-      }
-    }
+        : null,
+    );
     for (const [k, n, d] of [
       ['engine', 'Мотор', 'Тяга +35%'],
       ['armor', 'Кранцы', 'Вдвое меньше урона при ударе'],
@@ -328,6 +331,20 @@ export function ledger({
       );
     }
   }
+  const community = communityPanels({
+    p,
+    show,
+    row,
+    save,
+    commit,
+    resume,
+    workshop,
+    time,
+    ships,
+    mates,
+    fight,
+    dialog,
+  });
   const { campaignJournal, campaignInteraction } = campaignPanels({
     p,
     show,
@@ -339,7 +356,8 @@ export function ledger({
     ships,
     time,
     journal,
+    community,
     map,
   });
-  return { journal, workshop, trading, campaignJournal, campaignInteraction };
+  return { journal, workshop, trading, campaignJournal, campaignInteraction, community };
 }
